@@ -1,0 +1,16 @@
+{% from "components/hero.njk" import hero as heroComponent %}
+
+{{ heroComponent(hero) }}
+
+<section class="container py-5">
+  <h1 class="display-6 fw-bold mb-3">Demo Page</h1>
+  <p class="fs-5 text-secondary">
+    This page reuses the exact same header, footer, and hero component as
+    index.njk — without a single line of them pasted here. Change
+    <code>components/nav-bar.njk</code>, <code>components/footer.njk</code>,
+    or <code>components/hero.njk</code> once, and every page picks up the
+    change. The hero's text and image on this page come from
+    <code>demo.11tydata.json</code>, while index.njk's hero comes from
+    <code>index.11tydata.json</code> — same component, different data.
+  </p>
+</section>

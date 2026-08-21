@@ -1,0 +1,47 @@
+
+{% macro hero(data) %}
+<section class="hero position-relative text-white d-flex align-items-center">
+  <div class="container position-relative py-5">
+    <div class="row align-items-center g-5">
+
+      <div class="col-12 col-lg-7">
+        <p class="text-uppercase hero__eyebrow fw-semibold mb-2 text-warning">
+          {{ data.eyebrow }}
+        </p>
+        <h1 class="display-5 fw-bold mb-3">
+          {{ data.title }}
+        </h1>
+        <p class="fs-5 mb-1">{{ data.subtitle }}</p>
+        <p class="fs-6 text-white-50 mb-4">
+          {{ data.description }}
+        </p>
+
+        {% if data.socials %}
+        <div class="d-flex gap-4">
+          {% for social in data.socials %}
+          <a href="{{ social.url }}" class="text-white fs-4">
+            <i class="bi bi-{{ social.icon }}"></i>
+          </a>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="col-12 col-lg-5">
+        <picture>
+          <source
+            type="image/jpeg"
+            srcset="{{ data.image1x }} 1x, {{ data.image2x }} 2x"
+          />
+          <img
+            class="hero__image img-fluid"
+            src="{{ data.image1x }}"
+            alt="{{ data.imageAlt }}"
+          />
+        </picture>
+      </div>
+
+    </div>
+  </div>
+</section>
+{% endmacro %}

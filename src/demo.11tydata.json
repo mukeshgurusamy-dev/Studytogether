@@ -1,0 +1,13 @@
+{
+  "layout": "base.njk",
+  "title": "Demo",
+  "hero": {
+    "eyebrow": "Sample Demo",
+    "title": "One Hero Component, Many Pages",
+    "subtitle": "Powered by Eleventy's data cascade",
+    "description": "This hero pulls its content from demo.11tydata.json — change the JSON and this section updates without touching any template markup.",
+    "image1x": "/images/vels_herospecial@1x.jpeg",
+    "image2x": "/images/vels_herospecial@2x.jpeg",
+    "imageAlt": "Demo hero image"
+  }
+}

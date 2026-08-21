@@ -1,0 +1,20 @@
+{
+  "layout": "base.njk",
+  "title": "Home",
+  "hero": {
+    "eyebrow": "Vels University",
+    "title": "Affiliated to Madras University Campus",
+    "subtitle": "Established in 1949, by Shri C. Rajam",
+    "description": "Merged in 1978 with Madras University — a benchmarked institution for engineering and technology with alumni footprints in all domains across the globe.",
+    "image1x": "/images/vels_hero@1x.jpeg",
+    "image2x": "/images/vels_hero@2x.jpeg",
+    "imageAlt": "Vels University Campus building",
+    "socials": [
+      { "icon": "youtube", "url": "#" },
+      { "icon": "instagram", "url": "#" },
+      { "icon": "facebook", "url": "#" },
+      { "icon": "twitter-x", "url": "#" },
+      { "icon": "linkedin", "url": "#" }
+    ]
+  }
+}
