@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import PanelGrid from '../components/PanelGrid';
+import type { RemoteCursorState } from '../engine/CursorOverlay';
 import { SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
 import VideoSurface from '../engine/VideoSurface';
@@ -58,6 +59,7 @@ export default function RoomPage() {
   const [myNoteText, setMyNoteText] = useState('');
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
@@ -148,6 +150,21 @@ export default function RoomPage() {
             break;
           case 'OP_UNDONE':
             s.markOpUndone(msg.opId);
+            break;
+          case 'CURSOR_BROADCAST':
+            setRemoteCursors((prev) => ({
+              ...prev,
+              [msg.participantId]: {
+                participantId: msg.participantId,
+                displayName: msg.displayName,
+                docId: msg.docId,
+                page: msg.page,
+                x: msg.x,
+                y: msg.y,
+                isLaser: Boolean(msg.isLaser),
+                updatedAt: Date.now(),
+              },
+            }));
             break;
           case 'DOCUMENT_ADDED':
             s.addDocument({
@@ -740,6 +757,7 @@ export default function RoomPage() {
               panelCount={store.panelCount}
               panels={store.panels}
               documents={store.documents}
+              remoteCursors={Object.values(remoteCursors)}
               isCreator={isCreator}
               canEdit={canEdit}
               focusedPanelId={focusedPanelId}

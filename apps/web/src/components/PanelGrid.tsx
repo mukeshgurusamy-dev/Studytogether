@@ -1,6 +1,7 @@
 import { Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
+import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
 import ImageSurface from '../engine/ImageSurface';
 import PdfSurface from '../engine/PdfSurface';
 import type { RoomDocument } from '../store/useRoomStore';
@@ -10,6 +11,7 @@ interface PanelGridProps {
   panelCount: number;
   panels: PanelConfig[];
   documents: RoomDocument[];
+  remoteCursors?: RemoteCursorState[];
   isCreator: boolean;
   canEdit: boolean;
   focusedPanelId: string | null;
@@ -33,6 +35,7 @@ export default function PanelGrid({
   panelCount,
   panels,
   documents,
+  remoteCursors = [],
   isCreator,
   canEdit,
   focusedPanelId,
@@ -150,6 +153,7 @@ export default function PanelGrid({
                       }
                       onAskPin={(x, y) => onAskPin(doc.id, doc.version, panel.page, x, y)}
                     />
+                    <CursorOverlay cursors={remoteCursors} docId={doc.id} page={panel.page} />
                   </div>
                 </>
               )}
