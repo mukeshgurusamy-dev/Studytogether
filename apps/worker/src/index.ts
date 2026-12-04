@@ -41,6 +41,13 @@ app.use(
   })
 );
 
+app.use('*', async (c, next) => {
+  await next();
+  c.res.headers.set('X-Content-Type-Options', 'nosniff');
+  c.res.headers.set('X-Frame-Options', 'DENY');
+  c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+});
+
 // Simple in-memory per-isolate rate limiter for 6-char passcode attempts
 const joinAttempts = new Map<string, { count: number; resetAt: number }>();
 
