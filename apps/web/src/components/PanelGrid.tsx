@@ -1,0 +1,162 @@
+import { Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
+import type { PanelConfig } from '@studytogether/shared';
+import AnnotationCanvas from '../engine/AnnotationCanvas';
+import ImageSurface from '../engine/ImageSurface';
+import PdfSurface from '../engine/PdfSurface';
+import type { RoomDocument } from '../store/useRoomStore';
+
+interface PanelGridProps {
+  roomId: string;
+  panelCount: number;
+  panels: PanelConfig[];
+  documents: RoomDocument[];
+  isCreator: boolean;
+  canEdit: boolean;
+  focusedPanelId: string | null;
+  onToggleFocus: (panelId: string | null) => void;
+  onChangePanelDoc: (panelId: string, docId: string, page?: number) => void;
+  onCommitOp: (op: {
+    opId: string;
+    docId: string;
+    docVersion: number;
+    page: number;
+    kind: 'stroke' | 'highlighter' | 'erase';
+    payload: unknown;
+  }) => void;
+  onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;
+  onAskPin: (docId: string, docVersion: number, page: number, x: number, y: number) => void;
+  renderMediaPanel?: (panel: PanelConfig, doc: RoomDocument) => React.ReactNode;
+}
+
+export default function PanelGrid({
+  roomId,
+  panelCount,
+  panels,
+  documents,
+  isCreator,
+  canEdit,
+  focusedPanelId,
+  onToggleFocus,
+  onChangePanelDoc,
+  onCommitOp,
+  onCursorMove,
+  onAskPin,
+  renderMediaPanel,
+}: PanelGridProps) {
+  const visiblePanels = focusedPanelId
+    ? panels.filter((p) => p.panelId === focusedPanelId)
+    : panels.slice(0, panelCount);
+
+  const gridClass =
+    focusedPanelId || visiblePanels.length === 1
+      ? 'grid-cols-1'
+      : visiblePanels.length === 2
+      ? 'grid-cols-1 md:grid-cols-2'
+      : 'grid-cols-1 md:grid-cols-2';
+
+  return (
+    <div className={`grid gap-3 h-full ${gridClass}`}>
+      {visiblePanels.map((panel) => {
+        const doc = documents.find((d) => d.id === panel.docId) ?? documents[0];
+        if (!doc) return null;
+        const isMediaViewOnly = doc.kind === 'video';
+        const isFocused = focusedPanelId === panel.panelId;
+
+        return (
+          <div
+            key={panel.panelId}
+            className="flex flex-col overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-xs min-h-[320px]"
+          >
+            {/* Panel Header */}
+            <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                {isCreator ? (
+                  <select
+                    value={doc.id}
+                    onChange={(e) => onChangePanelDoc(panel.panelId, e.target.value, 1)}
+                    className="rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-xs font-medium truncate max-w-[180px]"
+                  >
+                    {documents.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.kind === 'whiteboard'
+                          ? 'Whiteboard'
+                          : `${d.kind.toUpperCase()} ${d.slot_index}: ${d.title}`}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="font-medium truncate">{doc.title}</span>
+                )}
+
+                {doc.kind === 'pdf' && (
+                  <div className="flex items-center gap-1 text-[#52525B]">
+                    <button
+                      onClick={() =>
+                        onChangePanelDoc(panel.panelId, doc.id, Math.max(1, panel.page - 1))
+                      }
+                      className="rounded p-0.5 hover:bg-[#E2DFD7]"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                    </button>
+                    <span>p.{panel.page}</span>
+                    <button
+                      onClick={() => onChangePanelDoc(panel.panelId, doc.id, panel.page + 1)}
+                      className="rounded p-0.5 hover:bg-[#E2DFD7]"
+                    >
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <button
+                onClick={() => onToggleFocus(isFocused ? null : panel.panelId)}
+                title={isFocused ? 'Restore grid' : 'Focus panel'}
+                className="rounded p-1 text-[#52525B] hover:bg-[#E2DFD7]"
+              >
+                {isFocused ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+
+            {/* Panel Body */}
+            <div className="relative flex-1 overflow-auto bg-white">
+              {isMediaViewOnly && renderMediaPanel ? (
+                renderMediaPanel(panel, doc)
+              ) : (
+                <>
+                  {doc.kind === 'pdf' && doc.r2_key ? (
+                    <PdfSurface
+                      url={`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`}
+                      pageNumber={panel.page}
+                    />
+                  ) : doc.kind === 'image' && doc.r2_key ? (
+                    <ImageSurface
+                      url={`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`}
+                      alt={doc.title}
+                    />
+                  ) : (
+                    <div className="h-[460px] w-full bg-white" />
+                  )}
+
+                  <div className="absolute inset-0">
+                    <AnnotationCanvas
+                      docId={doc.id}
+                      docVersion={doc.version}
+                      page={panel.page}
+                      canEdit={canEdit}
+                      onCommitOp={onCommitOp}
+                      onCursorMove={(x, y, isLaser) =>
+                        onCursorMove(doc.id, panel.page, x, y, isLaser)
+                      }
+                      onAskPin={(x, y) => onAskPin(doc.id, doc.version, panel.page, x, y)}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ import {
   HelpCircle,
   Highlighter,
   Image as ImageIcon,
+  LayoutGrid,
   LogOut,
   MessageSquare,
   PenTool,
@@ -19,10 +20,8 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
-import { ROOM_LIMITS } from '@studytogether/shared';
-import AnnotationCanvas from '../engine/AnnotationCanvas';
-import ImageSurface from '../engine/ImageSurface';
-import PdfSurface from '../engine/PdfSurface';
+import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
+import PanelGrid from '../components/PanelGrid';
 import { savePrivateNote } from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
 
@@ -41,6 +40,7 @@ export default function RoomPage() {
   const [replyBody, setReplyBody] = useState('');
   const [myNoteText, setMyNoteText] = useState('');
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
+  const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
 
   const isCreator = store.me?.role === 'creator';
   const canEdit = Boolean(store.me?.can_edit);
@@ -228,6 +228,34 @@ export default function RoomPage() {
     setNoteStatus('Saved on this device');
   };
 
+  const handleSetPanelCount = (count: number) => {
+    const existing = store.panels;
+    const nextPanels: PanelConfig[] = Array.from({ length: count }, (_, idx) => {
+      const pid = `p${idx + 1}`;
+      return (
+        existing[idx] ?? {
+          panelId: pid,
+          docId: store.documents[idx]?.id ?? activeDoc.id,
+          page: 1,
+          videoTime: 0,
+          isPlaying: false,
+        }
+      );
+    });
+    store.setLayout({ panelCount: count, panels: nextPanels });
+    sendWs({ type: 'LAYOUT_UPDATE', panelCount: count, panels: nextPanels });
+  };
+
+  const handleChangePanelDoc = (panelId: string, docId: string, page = 1) => {
+    const nextPanels = store.panels.map((p) =>
+      p.panelId === panelId ? { ...p, docId, page } : p
+    );
+    store.setLayout({ panelCount: store.panelCount, panels: nextPanels });
+    if (isCreator) {
+      sendWs({ type: 'LAYOUT_UPDATE', panelCount: store.panelCount, panels: nextPanels });
+    }
+  };
+
   const waitingParticipants = store.participants.filter((p) => p.status === 'waiting');
   const admittedParticipants = store.participants.filter((p) => p.status === 'admitted');
   const filteredQuestions = store.questions.filter((q) => {
@@ -306,6 +334,22 @@ export default function RoomPage() {
         </div>
 
         <div className="flex items-center gap-2">
+          {isCreator && (
+            <div className="hidden sm:flex items-center gap-1 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] px-1.5 py-0.5 text-xs">
+              <LayoutGrid className="h-3.5 w-3.5 text-[#52525B]" />
+              {[1, 2, 3, 4].map((n) => (
+                <button
+                  key={n}
+                  onClick={() => handleSetPanelCount(n)}
+                  className={`rounded px-1.5 py-0.5 font-medium ${
+                    store.panelCount === n ? 'bg-[#18181B] text-white' : 'text-[#52525B]'
+                  }`}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
             className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
@@ -383,45 +427,28 @@ export default function RoomPage() {
             </div>
           )}
 
-          {/* Active Document Surface + Zero-Lag Annotation Layer */}
-          <div className="relative mx-auto min-h-[540px] max-w-4xl overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-xs">
-            {activeDoc.kind === 'pdf' && activeDoc.r2_key ? (
-              <PdfSurface
-                url={`/api/rooms/${roomId}/media/${encodeURIComponent(activeDoc.r2_key)}`}
-                pageNumber={store.activePage}
-              />
-            ) : activeDoc.kind === 'image' && activeDoc.r2_key ? (
-              <ImageSurface
-                url={`/api/rooms/${roomId}/media/${encodeURIComponent(activeDoc.r2_key)}`}
-                alt={activeDoc.title}
-              />
-            ) : (
-              <div className="h-[600px] w-full bg-white" />
-            )}
-
-            <div className="absolute inset-0">
-              <AnnotationCanvas
-                docId={activeDoc.id}
-                docVersion={activeDoc.version}
-                page={store.activePage}
-                canEdit={canEdit}
-                onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
-                onCursorMove={(x, y, isLaser) =>
-                  sendWs({
-                    type: 'CURSOR_MOVE',
-                    docId: activeDoc.id,
-                    page: store.activePage,
-                    x,
-                    y,
-                    isLaser,
-                  })
-                }
-                onAskPin={(x, y) => {
-                  setPendingPin({ x, y });
-                  setDrawerTab('qa');
-                }}
-              />
-            </div>
+          {/* 1-4 Panel Collaborative Grid */}
+          <div className="mx-auto max-w-6xl pb-16">
+            <PanelGrid
+              roomId={roomId}
+              panelCount={store.panelCount}
+              panels={store.panels}
+              documents={store.documents}
+              isCreator={isCreator}
+              canEdit={canEdit}
+              focusedPanelId={focusedPanelId}
+              onToggleFocus={setFocusedPanelId}
+              onChangePanelDoc={handleChangePanelDoc}
+              onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
+              onCursorMove={(docId, page, x, y, isLaser) =>
+                sendWs({ type: 'CURSOR_MOVE', docId, page, x, y, isLaser })
+              }
+              onAskPin={(docId, docVersion, page, x, y) => {
+                store.setActiveView(docId, page);
+                setPendingPin({ x, y });
+                setDrawerTab('qa');
+              }}
+            />
           </div>
 
           {/* Persistent Student Freedom Pill Bar */}
