@@ -15,6 +15,7 @@ interface WsAttachment {
 export class RoomDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private slowDownSet = new Set<string>();
+  private speakingQueue: Array<{ participantId: string; displayName: string; skipped: boolean }> = [];
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -843,6 +844,30 @@ export class RoomDO extends DurableObject<Env> {
           participantId: sender.id,
           displayName: attachment.displayName,
         });
+        break;
+      }
+      case 'VOICE_QUEUE_JOIN': {
+        if (!this.speakingQueue.some((q) => q.participantId === sender.id && !q.skipped)) {
+          this.speakingQueue.push({
+            participantId: sender.id,
+            displayName: attachment.displayName,
+            skipped: false,
+          });
+          this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
+        }
+        break;
+      }
+      case 'VOICE_QUEUE_LEAVE': {
+        this.speakingQueue = this.speakingQueue.filter((q) => q.participantId !== sender.id);
+        this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
+        break;
+      }
+      case 'VOICE_QUEUE_SKIP': {
+        if (sender.role !== 'creator') return;
+        this.speakingQueue = this.speakingQueue.map((q) =>
+          q.participantId === msg.participantId ? { ...q, skipped: true } : q
+        );
+        this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
         break;
       }
     }

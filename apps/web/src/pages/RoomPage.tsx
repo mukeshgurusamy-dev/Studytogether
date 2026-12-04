@@ -7,6 +7,7 @@ import {
   Download,
   Eraser,
   FileText,
+  Hand,
   HelpCircle,
   Highlighter,
   Image as ImageIcon,
@@ -62,6 +63,7 @@ export default function RoomPage() {
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
   const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
+  const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
@@ -229,6 +231,9 @@ export default function RoomPage() {
             break;
           case 'EDIT_REQUESTED':
             setEditRequest({ participantId: msg.participantId, displayName: msg.displayName });
+            break;
+          case 'SPEAKING_QUEUE_UPDATED':
+            setSpeakingQueue(msg.queue);
             break;
           case 'REMOVED_FROM_ROOM':
             closedByUser = true;
@@ -872,6 +877,21 @@ export default function RoomPage() {
               </button>
             )}
             <button
+              onClick={() => {
+                const inQueue = speakingQueue.some(
+                  (q) => q.participantId === store.me?.id && !q.skipped
+                );
+                sendWs({ type: inQueue ? 'VOICE_QUEUE_LEAVE' : 'VOICE_QUEUE_JOIN' });
+              }}
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium ${
+                speakingQueue.some((q) => q.participantId === store.me?.id && !q.skipped)
+                  ? 'bg-[#EFF6FF] text-[#2563EB]'
+                  : 'hover:bg-[#F1EFEA]'
+              }`}
+            >
+              <Hand className="h-3.5 w-3.5" /> Hand
+            </button>
+            <button
               onClick={() => sendWs({ type: 'SLOW_DOWN' })}
               title="Signal anonymously to slow down"
               className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium text-[#B45309] hover:bg-[#FFFBEB]"
@@ -1137,6 +1157,29 @@ export default function RoomPage() {
                             Decline
                           </button>
                         </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {speakingQueue.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border border-[#E2DFD7] bg-[#F8F7F4] p-2.5">
+                    <p className="font-semibold text-[#18181B]">Speaking Queue</p>
+                    {speakingQueue.map((q, idx) => (
+                      <div key={q.participantId} className="flex items-center justify-between">
+                        <span className={q.skipped ? 'line-through text-[#52525B]' : 'font-medium'}>
+                          {idx + 1}. {q.displayName} {q.skipped ? '(skipped)' : ''}
+                        </span>
+                        {isCreator && !q.skipped && (
+                          <button
+                            onClick={() =>
+                              sendWs({ type: 'VOICE_QUEUE_SKIP', participantId: q.participantId })
+                            }
+                            className="text-[11px] text-[#B45309] hover:underline"
+                          >
+                            Skip
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

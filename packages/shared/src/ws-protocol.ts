@@ -114,6 +114,16 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('REQUEST_EDIT'),
   }),
+  z.object({
+    type: z.literal('VOICE_QUEUE_JOIN'),
+  }),
+  z.object({
+    type: z.literal('VOICE_QUEUE_LEAVE'),
+  }),
+  z.object({
+    type: z.literal('VOICE_QUEUE_SKIP'),
+    participantId: z.string().min(1),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;
