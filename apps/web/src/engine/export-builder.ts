@@ -137,6 +137,38 @@ export async function buildAnnotatedNotesPdf(
               opacity: op.kind === 'highlighter' ? 0.32 : 1,
             });
           }
+        } else if (op.kind === 'shape') {
+          const s = JSON.parse(op.payload_json) as {
+            shape: 'rect' | 'arrow';
+            x1: number;
+            y1: number;
+            x2: number;
+            y2: number;
+            color: string;
+            size: number;
+          };
+          const [r, g, b] = hexToRgbTuple(s.color);
+          const px1 = s.x1 * width;
+          const py1 = (1 - s.y1) * height;
+          const px2 = s.x2 * width;
+          const py2 = (1 - s.y2) * height;
+          if (s.shape === 'rect') {
+            page.drawRectangle({
+              x: Math.min(px1, px2),
+              y: Math.min(py1, py2),
+              width: Math.abs(px2 - px1),
+              height: Math.abs(py2 - py1),
+              borderColor: rgb(r, g, b),
+              borderWidth: s.size,
+            });
+          } else {
+            page.drawLine({
+              start: { x: px1, y: py1 },
+              end: { x: px2, y: py2 },
+              color: rgb(r, g, b),
+              thickness: s.size,
+            });
+          }
         }
       }
 
