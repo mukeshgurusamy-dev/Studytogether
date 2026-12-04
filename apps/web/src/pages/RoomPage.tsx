@@ -52,6 +52,7 @@ export default function RoomPage() {
   const [questionBody, setQuestionBody] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
   const [pendingPin, setPendingPin] = useState<{ x: number; y: number } | null>(null);
+  const [pendingAttachmentKey, setPendingAttachmentKey] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState('');
   const [myNoteText, setMyNoteText] = useState('');
@@ -299,6 +300,7 @@ export default function RoomPage() {
       videoTimestamp: pendingVideoTs,
       body: questionBody,
       isAnonymous,
+      attachmentR2Key: pendingAttachmentKey,
     };
 
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -316,7 +318,26 @@ export default function RoomPage() {
     setQuestionBody('');
     setPendingPin(null);
     setPendingVideoTs(null);
+    setPendingAttachmentKey(null);
     if (store.tool === 'ask_pin') store.setTool('pen');
+  };
+
+  const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const res = await fetch(
+      `/api/rooms/${roomId}/media?kind=attachment&filename=${encodeURIComponent(file.name)}`,
+      {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': file.type || 'image/png' },
+        body: file,
+      }
+    );
+    if (res.ok) {
+      const { r2Key } = await res.json();
+      setPendingAttachmentKey(r2Key);
+    }
   };
 
   const handleSaveBookmark = async () => {
@@ -851,6 +872,13 @@ export default function RoomPage() {
                           <span className="text-[#52525B]">Page {q.page}</span>
                         </div>
                         <p className="mt-1.5 text-sm text-[#18181B]">{q.body}</p>
+                        {q.attachment_r2_key && (
+                          <img
+                            src={`/api/rooms/${roomId}/media/${encodeURIComponent(q.attachment_r2_key)}`}
+                            alt="Attached sketch"
+                            className="mt-2 max-h-36 rounded border border-[#E2DFD7] object-contain"
+                          />
+                        )}
 
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <button
@@ -932,6 +960,9 @@ export default function RoomPage() {
                       Pinned to video timestamp ({Math.floor(pendingVideoTs / 60)}:{String(pendingVideoTs % 60).padStart(2, '0')})
                     </p>
                   )}
+                  {pendingAttachmentKey && (
+                    <p className="text-[11px] text-[#15803D]">Sketch attachment ready</p>
+                  )}
                   <textarea
                     rows={2}
                     value={questionBody}
@@ -939,15 +970,39 @@ export default function RoomPage() {
                     placeholder="Ask anything immediately..."
                     className="w-full rounded-md border border-[#E2DFD7] p-2 text-xs"
                   />
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-1.5 text-xs text-[#52525B]">
-                      <input
-                        type="checkbox"
-                        checked={isAnonymous}
-                        onChange={(e) => setIsAnonymous(e.target.checked)}
-                      />
-                      Ask anonymously
-                    </label>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1 text-xs text-[#52525B]">
+                        <input
+                          type="checkbox"
+                          checked={isAnonymous}
+                          onChange={(e) => setIsAnonymous(e.target.checked)}
+                        />
+                        Anonymous
+                      </label>
+                      <label className="cursor-pointer rounded border border-[#E2DFD7] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]">
+                        + Sketch
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={handleUploadAttachment}
+                        />
+                      </label>
+                      {myNoteText.trim() && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQuestionBody((b) =>
+                              b ? `${b}\n\n[From My Notes]: ${myNoteText}` : myNoteText
+                            )
+                          }
+                          className="rounded border border-[#E2DFD7] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
+                        >
+                          + My Notes
+                        </button>
+                      )}
+                    </div>
                     <button
                       type="submit"
                       className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white"
