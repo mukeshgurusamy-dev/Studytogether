@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
+  ArrowUpRight,
   CheckCircle2,
   Download,
   Eraser,
@@ -15,6 +16,7 @@ import {
   PenTool,
   Radio,
   Sparkles,
+  Square,
   StickyNote,
   ThumbsUp,
   Undo2,
@@ -645,6 +647,8 @@ export default function RoomPage() {
               {[
                 { id: 'pen', icon: PenTool, label: 'Pen' },
                 { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
+                { id: 'arrow', icon: ArrowUpRight, label: 'Arrow' },
+                { id: 'rect', icon: Square, label: 'Rectangle' },
                 { id: 'eraser', icon: Eraser, label: 'Eraser' },
                 { id: 'laser', icon: Sparkles, label: 'Laser' },
               ].map((t) => (

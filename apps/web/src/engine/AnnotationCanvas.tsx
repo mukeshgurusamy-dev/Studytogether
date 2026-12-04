@@ -22,7 +22,7 @@ interface AnnotationCanvasProps {
     docId: string;
     docVersion: number;
     page: number;
-    kind: 'stroke' | 'highlighter' | 'erase';
+    kind: 'stroke' | 'highlighter' | 'shape' | 'erase';
     payload: unknown;
   }) => void;
   onCursorMove: (x: number, y: number, isLaser: boolean) => void;
@@ -45,6 +45,8 @@ export default function AnnotationCanvas({
   // Hot-path refs (zero React re-renders during 120Hz pointermove)
   const isDrawingRef = useRef(false);
   const currentPointsRef = useRef<NormalizedPoint[]>([]);
+  const shapeStartRef = useRef<{ x: number; y: number } | null>(null);
+  const shapeEndRef = useRef<{ x: number; y: number } | null>(null);
   const lastCursorSentRef = useRef(0);
   const rbushRef = useRef(new RBush<SpatialOpItem>());
 
@@ -104,6 +106,46 @@ export default function AnnotationCanvas({
           if (y > maxY) maxY = y;
         }
         tree.insert({ minX, minY, maxX, maxY, opId: op.opId });
+      } else if (op.kind === 'shape') {
+        const s = op.payload as {
+          shape: 'rect' | 'arrow';
+          x1: number;
+          y1: number;
+          x2: number;
+          y2: number;
+          color: string;
+          size: number;
+        };
+        const x1 = s.x1 * rect.width;
+        const y1 = s.y1 * rect.height;
+        const x2 = s.x2 * rect.width;
+        const y2 = s.y2 * rect.height;
+        ctx.save();
+        ctx.strokeStyle = s.color;
+        ctx.lineWidth = s.size;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        if (s.shape === 'rect') {
+          ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          const angle = Math.atan2(y2 - y1, x2 - x1);
+          const head = 10 + s.size;
+          ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+          ctx.stroke();
+        }
+        ctx.restore();
+        tree.insert({
+          minX: Math.min(s.x1, s.x2),
+          minY: Math.min(s.y1, s.y2),
+          maxX: Math.max(s.x1, s.x2),
+          maxY: Math.max(s.y1, s.y2),
+          opId: op.opId,
+        });
       }
     }
     rbushRef.current = tree;
@@ -140,6 +182,24 @@ export default function AnnotationCanvas({
           strokeSize,
           tool === 'highlighter'
         );
+      } else if (isDrawingRef.current && shapeStartRef.current && shapeEndRef.current) {
+        const { color, strokeSize, tool } = useRoomStore.getState();
+        const x1 = shapeStartRef.current.x * r.width;
+        const y1 = shapeStartRef.current.y * r.height;
+        const x2 = shapeEndRef.current.x * r.width;
+        const y2 = shapeEndRef.current.y * r.height;
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = strokeSize;
+        if (tool === 'rect') {
+          ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+        } else if (tool === 'arrow') {
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+        }
+        ctx.restore();
       }
       rafId = requestAnimationFrame(drawActiveFrame);
     };
@@ -187,6 +247,10 @@ export default function AnnotationCanvas({
       if (tool === 'pen' || tool === 'highlighter') {
         isDrawingRef.current = true;
         currentPointsRef.current = [pt];
+      } else if (tool === 'arrow' || tool === 'rect') {
+        isDrawingRef.current = true;
+        shapeStartRef.current = { x: pt[0], y: pt[1] };
+        shapeEndRef.current = { x: pt[0], y: pt[1] };
       }
     };
 
@@ -201,6 +265,10 @@ export default function AnnotationCanvas({
       }
 
       if (!isDrawingRef.current) return;
+      if (tool === 'arrow' || tool === 'rect') {
+        shapeEndRef.current = { x: pt[0], y: pt[1] };
+        return;
+      }
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
       for (const ev of events) {
         currentPointsRef.current.push(normalize(ev.clientX, ev.clientY, ev.pressure));
@@ -210,11 +278,28 @@ export default function AnnotationCanvas({
     const onPointerUp = () => {
       if (!isDrawingRef.current) return;
       isDrawingRef.current = false;
+      const { tool, color, strokeSize } = useRoomStore.getState();
+
+      if ((tool === 'arrow' || tool === 'rect') && shapeStartRef.current && shapeEndRef.current) {
+        const s = shapeStartRef.current;
+        const end = shapeEndRef.current;
+        shapeStartRef.current = null;
+        shapeEndRef.current = null;
+        onCommitOp({
+          opId: crypto.randomUUID(),
+          docId,
+          docVersion,
+          page,
+          kind: 'shape',
+          payload: { shape: tool, x1: s.x, y1: s.y, x2: end.x, y2: end.y, color, size: strokeSize },
+        });
+        return;
+      }
+
       const pts = currentPointsRef.current;
       currentPointsRef.current = [];
       if (pts.length === 0) return;
 
-      const { tool, color, strokeSize } = useRoomStore.getState();
       onCommitOp({
         opId: crypto.randomUUID(),
         docId,
