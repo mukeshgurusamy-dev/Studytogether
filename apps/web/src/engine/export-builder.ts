@@ -1,5 +1,5 @@
 import { getStroke } from 'perfect-freehand';
-import { getPrivateNotesForRoom } from '../lib/offline-db';
+import { getBookmarksForRoom, getPrivateNotesForRoom } from '../lib/offline-db';
 import { getSvgPathFromStroke, type NormalizedPoint } from './ink-utils';
 
 export interface ExportSnapshot {
@@ -188,21 +188,27 @@ export async function buildFullZipPackage(
   roomId: string,
   snapshot: ExportSnapshot
 ): Promise<Blob> {
-  const [{ default: JSZip }, pdfBytes, privateNotes] = await Promise.all([
+  const [{ default: JSZip }, pdfBytes, privateNotes, bookmarks] = await Promise.all([
     import('jszip'),
     buildAnnotatedNotesPdf(roomId, snapshot),
     getPrivateNotesForRoom(roomId),
+    getBookmarksForRoom(roomId),
   ]);
 
   const zip = new JSZip();
   zip.file('session-notes-and-qa.pdf', pdfBytes);
   zip.file('questions-and-answers.json', JSON.stringify(snapshot.questions, null, 2));
 
-  if (privateNotes.length > 0) {
+  if (privateNotes.length > 0 || bookmarks.length > 0) {
     const notesMd = privateNotes
       .map((n) => `## ${n.docId} (Page ${n.page})\n\n${n.text}\n`)
       .join('\n---\n\n');
-    zip.file('my-private-notes.md', notesMd);
+    const bmMd =
+      bookmarks.length > 0
+        ? `\n\n## Saved Moments (Bookmarks)\n` +
+          bookmarks.map((b) => `- **${b.docTitle}** (Page ${b.page}): ${b.label}`).join('\n')
+        : '';
+    zip.file('my-private-notes.md', notesMd + bmMd);
   }
 
   return zip.generateAsync({ type: 'blob' });

@@ -18,6 +18,16 @@ export interface PendingDraftRecord {
   createdAt: number;
 }
 
+export interface BookmarkRecord {
+  id: string;
+  roomId: string;
+  docId: string;
+  docTitle: string;
+  page: number;
+  label: string;
+  createdAt: number;
+}
+
 interface StudyDbSchema extends DBSchema {
   'private-notes': {
     key: string;
@@ -29,13 +39,18 @@ interface StudyDbSchema extends DBSchema {
     value: PendingDraftRecord;
     indexes: { 'by-room': string };
   };
+  'bookmarks': {
+    key: string;
+    value: BookmarkRecord;
+    indexes: { 'by-room': string };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<StudyDbSchema>> | null = null;
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<StudyDbSchema>('studytogether-local', 1, {
+    dbPromise = openDB<StudyDbSchema>('studytogether-local', 2, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('private-notes')) {
           const notes = db.createObjectStore('private-notes', { keyPath: 'id' });
@@ -47,6 +62,10 @@ function getDb() {
             autoIncrement: true,
           });
           drafts.createIndex('by-room', 'roomId');
+        }
+        if (!db.objectStoreNames.contains('bookmarks')) {
+          const bm = db.createObjectStore('bookmarks', { keyPath: 'id' });
+          bm.createIndex('by-room', 'roomId');
         }
       },
     });
@@ -77,4 +96,14 @@ export async function getPendingDrafts(roomId: string): Promise<PendingDraftReco
 export async function removePendingDraft(id: number): Promise<void> {
   const db = await getDb();
   await db.delete('pending-drafts', id);
+}
+
+export async function saveBookmark(bm: BookmarkRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('bookmarks', bm);
+}
+
+export async function getBookmarksForRoom(roomId: string): Promise<BookmarkRecord[]> {
+  const db = await getDb();
+  return db.getAllFromIndex('bookmarks', 'by-room', roomId);
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowUpRight,
+  Bookmark,
   CheckCircle2,
   Download,
   Eraser,
@@ -31,9 +32,12 @@ import ScreenShareSurface from '../engine/ScreenShareSurface';
 import VideoSurface from '../engine/VideoSurface';
 import {
   enqueuePendingDraft,
+  getBookmarksForRoom,
   getPendingDrafts,
   removePendingDraft,
+  saveBookmark,
   savePrivateNote,
+  type BookmarkRecord,
 } from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
 
@@ -52,6 +56,7 @@ export default function RoomPage() {
   const [replyBody, setReplyBody] = useState('');
   const [myNoteText, setMyNoteText] = useState('');
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
+  const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
@@ -220,6 +225,7 @@ export default function RoomPage() {
     };
 
     connect();
+    void getBookmarksForRoom(roomId).then(setBookmarks);
     return () => {
       closedByUser = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -311,6 +317,21 @@ export default function RoomPage() {
     setPendingPin(null);
     setPendingVideoTs(null);
     if (store.tool === 'ask_pin') store.setTool('pen');
+  };
+
+  const handleSaveBookmark = async () => {
+    const bm: BookmarkRecord = {
+      id: crypto.randomUUID(),
+      roomId,
+      docId: activeDoc.id,
+      docTitle: activeDoc.title,
+      page: store.activePage,
+      label: `Saved moment (${activeDoc.title} · p.${store.activePage})`,
+      createdAt: Date.now(),
+    };
+    await saveBookmark(bm);
+    setBookmarks((prev) => [...prev, bm]);
+    store.setBannerNotice(`Bookmarked ${activeDoc.title} (Page ${store.activePage}) to My Notes.`);
   };
 
   const handleSaveNote = async (text: string) => {
@@ -758,6 +779,13 @@ export default function RoomPage() {
               <Radio className="h-3.5 w-3.5" /> {store.followPresenter ? 'Following' : 'Free View'}
             </button>
             <button
+              onClick={handleSaveBookmark}
+              title="Save this moment"
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
+            >
+              <Bookmark className="h-3.5 w-3.5" /> Save moment
+            </button>
+            <button
               onClick={() => sendWs({ type: 'SLOW_DOWN' })}
               title="Signal anonymously to slow down"
               className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium text-[#B45309] hover:bg-[#FFFBEB]"
@@ -943,6 +971,27 @@ export default function RoomPage() {
                   placeholder="Write your own private notes for this page. Never shared unless you attach them to a question."
                   className="flex-1 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-sm"
                 />
+                {bookmarks.length > 0 && (
+                  <div className="mt-3 border-t border-[#E2DFD7] pt-2.5">
+                    <p className="mb-1.5 text-xs font-semibold text-[#52525B]">
+                      Saved Moments ({bookmarks.length})
+                    </p>
+                    <div className="max-h-32 space-y-1 overflow-y-auto">
+                      {bookmarks.map((b) => (
+                        <button
+                          key={b.id}
+                          onClick={() => {
+                            store.setFollowPresenter(false);
+                            store.setActiveView(b.docId, b.page);
+                          }}
+                          className="block w-full truncate rounded border border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-1 text-left text-xs hover:bg-[#EFF6FF]"
+                        >
+                          {b.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
