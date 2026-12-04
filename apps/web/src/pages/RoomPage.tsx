@@ -27,7 +27,12 @@ import PanelGrid from '../components/PanelGrid';
 import { SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
 import VideoSurface from '../engine/VideoSurface';
-import { savePrivateNote } from '../lib/offline-db';
+import {
+  enqueuePendingDraft,
+  getPendingDrafts,
+  removePendingDraft,
+  savePrivateNote,
+} from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
 
 export default function RoomPage() {
@@ -85,8 +90,15 @@ export default function RoomPage() {
       const ws = new WebSocket(`${protocol}//${window.location.host}/ws/rooms/${roomId}`);
       wsRef.current = ws;
 
-      ws.onopen = () => {
+      ws.onopen = async () => {
         useRoomStore.getState().setConnectionState('saved');
+        const drafts = await getPendingDrafts(roomId);
+        for (const d of drafts) {
+          if (d.kind === 'question' && d.id !== undefined) {
+            ws.send(d.payloadJson);
+            await removePendingDraft(d.id);
+          }
+        }
       };
 
       ws.onmessage = (ev) => {
@@ -159,6 +171,12 @@ export default function RoomPage() {
             break;
           case 'ERROR_PERMISSION_REVOKED':
             s.setBannerNotice(msg.message);
+            void enqueuePendingDraft({
+              roomId,
+              kind: 'revoked_op',
+              payloadJson: JSON.stringify({ opId: msg.opId }),
+              createdAt: Date.now(),
+            });
             break;
           case 'SLOW_DOWN_COUNT':
             setSlowDownCount(msg.count);
@@ -240,10 +258,10 @@ export default function RoomPage() {
     });
   };
 
-  const handleAskQuestion = (e: React.FormEvent) => {
+  const handleAskQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!questionBody.trim()) return;
-    sendWs({
+    const payload = {
       type: 'QUESTION_ADD',
       docId: activeDoc.id,
       docVersion: activeDoc.version,
@@ -253,7 +271,20 @@ export default function RoomPage() {
       videoTimestamp: pendingVideoTs,
       body: questionBody,
       isAnonymous,
-    });
+    };
+
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      sendWs(payload);
+    } else {
+      await enqueuePendingDraft({
+        roomId,
+        kind: 'question',
+        payloadJson: JSON.stringify(payload),
+        createdAt: Date.now(),
+      });
+      store.setBannerNotice('Offline: question saved on this device and will send on reconnect.');
+    }
+
     setQuestionBody('');
     setPendingPin(null);
     setPendingVideoTs(null);
