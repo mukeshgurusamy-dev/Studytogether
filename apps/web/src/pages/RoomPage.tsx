@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import PanelGrid from '../components/PanelGrid';
+import { SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
 import VideoSurface from '../engine/VideoSurface';
 import { savePrivateNote } from '../lib/offline-db';
@@ -49,7 +50,9 @@ export default function RoomPage() {
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [isScreenShareActive, setIsScreenShareActive] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const recorderRef = useRef<SessionRecorder | null>(null);
 
   const isCreator = store.me?.role === 'creator';
   const canEdit = Boolean(store.me?.can_edit);
@@ -356,6 +359,21 @@ export default function RoomPage() {
     sendWs({ type: 'SCREEN_SHARE_STATE', active: false });
   };
 
+  const toggleRecording = () => {
+    if (!recorderRef.current) {
+      recorderRef.current = new SessionRecorder(
+        roomId,
+        (active) => setIsRecording(active),
+        (msg) => store.setBannerNotice(msg)
+      );
+    }
+    if (isRecording) {
+      recorderRef.current.stop();
+    } else {
+      void recorderRef.current.start();
+    }
+  };
+
   const handleSetPanelCount = (count: number) => {
     const existing = store.panels;
     const nextPanels: PanelConfig[] = Array.from({ length: count }, (_, idx) => {
@@ -486,6 +504,23 @@ export default function RoomPage() {
                 </button>
               ))}
             </div>
+          )}
+          {isCreator && (
+            <button
+              onClick={toggleRecording}
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                isRecording
+                  ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
+                  : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+              }`}
+            >
+              <span
+                className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
+                  isRecording ? 'bg-[#B91C1C]' : 'bg-zinc-400'
+                }`}
+              />
+              {isRecording ? 'Recording' : 'Record'}
+            </button>
           )}
           {isCreator && (
             <button

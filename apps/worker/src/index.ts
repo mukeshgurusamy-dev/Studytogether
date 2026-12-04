@@ -301,6 +301,28 @@ const routes = app
     }
   )
 
+  .post('/api/rooms/:roomId/recording-chunks', async (c) => {
+    const roomId = c.req.param('roomId');
+    const token = getCookie(c, `st_room_${roomId}`);
+    if (!token) return c.json({ error: 'Unauthorized' }, 401);
+
+    const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    const body = (await c.req.json()) as {
+      chunkIndex: number;
+      r2Key: string;
+      durationMs: number;
+    };
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const res = await stub.registerRecordingChunk({
+      participantId: participant.sub,
+      chunkIndex: body.chunkIndex,
+      r2Key: body.r2Key,
+      durationMs: body.durationMs,
+    });
+    if (!res.ok) return c.json({ error: res.error }, 403);
+    return c.json(res, 201);
+  })
+
   .get('/api/rooms/:roomId/media/:key{.+}', async (c) => {
     const roomId = c.req.param('roomId');
     const token = getCookie(c, `st_room_${roomId}`);
