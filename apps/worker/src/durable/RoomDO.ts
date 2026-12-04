@@ -643,6 +643,19 @@ export class RoomDO extends DurableObject<Env> {
         this.broadcastAdmitted({ type: 'PRESENTER_NAVIGATED', presenter });
         break;
       }
+      case 'VIDEO_SYNC': {
+        if (sender.role !== 'creator') return;
+        this.broadcastAdmitted(
+          {
+            type: 'VIDEO_SYNCED',
+            docId: msg.docId,
+            isPlaying: msg.isPlaying,
+            currentTime: msg.currentTime,
+          },
+          sender.id
+        );
+        break;
+      }
       case 'QUESTION_ADD': {
         const qId = crypto.randomUUID();
         const seq = this.getCurrentSeq();

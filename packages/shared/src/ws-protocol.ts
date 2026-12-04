@@ -55,6 +55,12 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     page: z.number().int().min(1),
   }),
   z.object({
+    type: z.literal('VIDEO_SYNC'),
+    docId: z.string().min(1),
+    isPlaying: z.boolean(),
+    currentTime: z.number().min(0),
+  }),
+  z.object({
     type: z.literal('QUESTION_ADD'),
     clientTempId: z.string().optional(),
     docId: z.string().min(1),

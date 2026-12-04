@@ -19,9 +19,11 @@ import {
   Undo2,
   Upload,
   Users,
+  Video as VideoIcon,
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import PanelGrid from '../components/PanelGrid';
+import VideoSurface from '../engine/VideoSurface';
 import { savePrivateNote } from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
 
@@ -41,6 +43,8 @@ export default function RoomPage() {
   const [myNoteText, setMyNoteText] = useState('');
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
+  const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
+  const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
 
   const isCreator = store.me?.role === 'creator';
   const canEdit = Boolean(store.me?.can_edit);
@@ -114,6 +118,12 @@ export default function RoomPage() {
           case 'LAYOUT_UPDATED':
             s.setLayout(msg.layout);
             break;
+          case 'VIDEO_SYNCED':
+            setVideoSyncMap((prev) => ({
+              ...prev,
+              [msg.docId]: { isPlaying: msg.isPlaying, currentTime: msg.currentTime },
+            }));
+            break;
           case 'QUESTION_ADDED':
             s.addQuestion(msg.question);
             break;
@@ -153,10 +163,18 @@ export default function RoomPage() {
     };
   }, [roomId, navigate]);
 
-  const handleUploadMaterial = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'pdf' | 'image') => {
+  const handleUploadMaterial = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    kind: 'pdf' | 'image' | 'video'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const maxBytes = kind === 'pdf' ? ROOM_LIMITS.MAX_PDF_BYTES : ROOM_LIMITS.MAX_IMAGE_BYTES;
+    const maxBytes =
+      kind === 'pdf'
+        ? ROOM_LIMITS.MAX_PDF_BYTES
+        : kind === 'image'
+        ? ROOM_LIMITS.MAX_IMAGE_BYTES
+        : ROOM_LIMITS.MAX_VIDEO_BYTES;
     if (file.size > maxBytes) {
       store.setBannerNotice(`File exceeds ${maxBytes / (1024 * 1024)} MB limit.`);
       return;
@@ -165,7 +183,11 @@ export default function RoomPage() {
     const existingSlots = store.documents.filter((d) => d.kind === kind).length;
     const slotIndex = Math.min(
       existingSlots + 1,
-      kind === 'pdf' ? ROOM_LIMITS.MAX_PDF_SLOTS : ROOM_LIMITS.MAX_IMAGE_SLOTS
+      kind === 'pdf'
+        ? ROOM_LIMITS.MAX_PDF_SLOTS
+        : kind === 'image'
+        ? ROOM_LIMITS.MAX_IMAGE_SLOTS
+        : ROOM_LIMITS.MAX_VIDEO_SLOTS
     );
 
     const uploadRes = await fetch(
@@ -204,12 +226,13 @@ export default function RoomPage() {
       page: store.activePage,
       anchorX: pendingPin?.x ?? null,
       anchorY: pendingPin?.y ?? null,
-      videoTimestamp: null,
+      videoTimestamp: pendingVideoTs,
       body: questionBody,
       isAnonymous,
     });
     setQuestionBody('');
     setPendingPin(null);
+    setPendingVideoTs(null);
     if (store.tool === 'ask_pin') store.setTool('pen');
   };
 
@@ -329,6 +352,15 @@ export default function RoomPage() {
                   onChange={(e) => handleUploadMaterial(e, 'image')}
                 />
               </label>
+              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                <VideoIcon className="mr-1 inline h-3 w-3" /> Video
+                <input
+                  type="file"
+                  accept="video/*"
+                  className="hidden"
+                  onChange={(e) => handleUploadMaterial(e, 'video')}
+                />
+              </label>
             </>
           )}
         </div>
@@ -443,11 +475,28 @@ export default function RoomPage() {
               onCursorMove={(docId, page, x, y, isLaser) =>
                 sendWs({ type: 'CURSOR_MOVE', docId, page, x, y, isLaser })
               }
-              onAskPin={(docId, docVersion, page, x, y) => {
+              onAskPin={(docId, _docVersion, page, x, y) => {
                 store.setActiveView(docId, page);
                 setPendingPin({ x, y });
                 setDrawerTab('qa');
               }}
+              renderMediaPanel={(_panel, doc) =>
+                doc.kind === 'video' && doc.r2_key ? (
+                  <VideoSurface
+                    url={`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`}
+                    isCreator={isCreator}
+                    syncState={videoSyncMap[doc.id]}
+                    onSyncChange={(isPlaying, currentTime) =>
+                      sendWs({ type: 'VIDEO_SYNC', docId: doc.id, isPlaying, currentTime })
+                    }
+                    onAskAtTimestamp={(seconds) => {
+                      store.setActiveView(doc.id, 1);
+                      setPendingVideoTs(seconds);
+                      setDrawerTab('qa');
+                    }}
+                  />
+                ) : null
+              }
             />
           </div>
 
@@ -609,6 +658,11 @@ export default function RoomPage() {
                   {pendingPin && (
                     <p className="text-[11px] text-[#2563EB]">
                       Pinned to diagram location ({Math.round(pendingPin.x * 100)}%, {Math.round(pendingPin.y * 100)}%)
+                    </p>
+                  )}
+                  {pendingVideoTs !== null && (
+                    <p className="text-[11px] text-[#2563EB]">
+                      Pinned to video timestamp ({Math.floor(pendingVideoTs / 60)}:{String(pendingVideoTs % 60).padStart(2, '0')})
                     </p>
                   )}
                   <textarea
