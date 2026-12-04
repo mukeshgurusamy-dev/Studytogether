@@ -22,7 +22,7 @@ interface PanelGridProps {
     docId: string;
     docVersion: number;
     page: number;
-    kind: 'stroke' | 'highlighter' | 'shape' | 'erase';
+    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase';
     payload: unknown;
   }) => void;
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;

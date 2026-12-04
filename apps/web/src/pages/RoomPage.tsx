@@ -20,6 +20,7 @@ import {
   Square,
   StickyNote,
   ThumbsUp,
+  Type,
   Undo2,
   Upload,
   Users,
@@ -742,6 +743,7 @@ export default function RoomPage() {
                 { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
                 { id: 'arrow', icon: ArrowUpRight, label: 'Arrow' },
                 { id: 'rect', icon: Square, label: 'Rectangle' },
+                { id: 'text', icon: Type, label: 'Text label' },
                 { id: 'eraser', icon: Eraser, label: 'Eraser' },
                 { id: 'laser', icon: Sparkles, label: 'Laser' },
               ].map((t) => (

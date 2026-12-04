@@ -169,6 +169,22 @@ export async function buildAnnotatedNotesPdf(
               thickness: s.size,
             });
           }
+        } else if (op.kind === 'text') {
+          const t = JSON.parse(op.payload_json) as {
+            x: number;
+            y: number;
+            text: string;
+            color: string;
+            fontSize: number;
+          };
+          const [r, g, b] = hexToRgbTuple(t.color);
+          page.drawText(t.text, {
+            x: t.x * width,
+            y: (1 - t.y) * height,
+            size: t.fontSize,
+            font: boldFont,
+            color: rgb(r, g, b),
+          });
         }
       }
 

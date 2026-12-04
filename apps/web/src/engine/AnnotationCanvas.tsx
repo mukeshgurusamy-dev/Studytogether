@@ -22,7 +22,7 @@ interface AnnotationCanvasProps {
     docId: string;
     docVersion: number;
     page: number;
-    kind: 'stroke' | 'highlighter' | 'shape' | 'erase';
+    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase';
     payload: unknown;
   }) => void;
   onCursorMove: (x: number, y: number, isLaser: boolean) => void;
@@ -146,6 +146,28 @@ export default function AnnotationCanvas({
           maxY: Math.max(s.y1, s.y2),
           opId: op.opId,
         });
+      } else if (op.kind === 'text') {
+        const t = op.payload as {
+          x: number;
+          y: number;
+          text: string;
+          color: string;
+          fontSize: number;
+        };
+        const px = t.x * rect.width;
+        const py = t.y * rect.height;
+        ctx.save();
+        ctx.fillStyle = t.color;
+        ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
+        ctx.fillText(t.text, px, py);
+        ctx.restore();
+        tree.insert({
+          minX: Math.max(0, t.x - 0.02),
+          minY: Math.max(0, t.y - 0.03),
+          maxX: Math.min(1, t.x + 0.15),
+          maxY: Math.min(1, t.y + 0.02),
+          opId: op.opId,
+        });
       }
     }
     rbushRef.current = tree;
@@ -251,6 +273,19 @@ export default function AnnotationCanvas({
         isDrawingRef.current = true;
         shapeStartRef.current = { x: pt[0], y: pt[1] };
         shapeEndRef.current = { x: pt[0], y: pt[1] };
+      } else if (tool === 'text') {
+        const text = window.prompt('Enter label text:');
+        if (text && text.trim()) {
+          const { color } = useRoomStore.getState();
+          onCommitOp({
+            opId: crypto.randomUUID(),
+            docId,
+            docVersion,
+            page,
+            kind: 'text',
+            payload: { x: pt[0], y: pt[1], text: text.trim(), color, fontSize: 16 },
+          });
+        }
       }
     };
 
