@@ -656,6 +656,24 @@ export class RoomDO extends DurableObject<Env> {
         );
         break;
       }
+      case 'SCREEN_SHARE_STATE': {
+        if (sender.role !== 'creator') return;
+        this.broadcastAdmitted({
+          type: 'SCREEN_SHARE_UPDATED',
+          active: msg.active,
+          creatorId: sender.id,
+        });
+        break;
+      }
+      case 'RTC_SIGNAL': {
+        this.sendToParticipant(msg.targetParticipantId, {
+          type: 'RTC_SIGNALED',
+          fromParticipantId: sender.id,
+          signalType: msg.signalType,
+          payload: msg.payload,
+        });
+        break;
+      }
       case 'QUESTION_ADD': {
         const qId = crypto.randomUUID();
         const seq = this.getCurrentSeq();

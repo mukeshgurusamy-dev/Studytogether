@@ -61,6 +61,16 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     currentTime: z.number().min(0),
   }),
   z.object({
+    type: z.literal('SCREEN_SHARE_STATE'),
+    active: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('RTC_SIGNAL'),
+    targetParticipantId: z.string().min(1),
+    signalType: z.enum(['offer', 'answer', 'ice']),
+    payload: z.unknown(),
+  }),
+  z.object({
     type: z.literal('QUESTION_ADD'),
     clientTempId: z.string().optional(),
     docId: z.string().min(1),

@@ -11,6 +11,7 @@ import {
   LayoutGrid,
   LogOut,
   MessageSquare,
+  Monitor,
   PenTool,
   Radio,
   Sparkles,
@@ -23,6 +24,7 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import PanelGrid from '../components/PanelGrid';
+import ScreenShareSurface from '../engine/ScreenShareSurface';
 import VideoSurface from '../engine/VideoSurface';
 import { savePrivateNote } from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
@@ -45,6 +47,9 @@ export default function RoomPage() {
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [isScreenShareActive, setIsScreenShareActive] = useState(false);
+  const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
 
   const isCreator = store.me?.role === 'creator';
   const canEdit = Boolean(store.me?.can_edit);
@@ -124,6 +129,18 @@ export default function RoomPage() {
               [msg.docId]: { isPlaying: msg.isPlaying, currentTime: msg.currentTime },
             }));
             break;
+          case 'SCREEN_SHARE_UPDATED':
+            setIsScreenShareActive(msg.active);
+            if (!msg.active) {
+              setScreenStream(null);
+              peersRef.current.forEach((pc) => pc.close());
+              peersRef.current.clear();
+            }
+            break;
+          case 'RTC_SIGNALED': {
+            void handleRtcSignal(msg.fromParticipantId, msg.signalType, msg.payload);
+            break;
+          }
           case 'QUESTION_ADDED':
             s.addQuestion(msg.question);
             break;
@@ -249,6 +266,94 @@ export default function RoomPage() {
       updatedAt: Date.now(),
     });
     setNoteStatus('Saved on this device');
+  };
+
+  const handleRtcSignal = async (
+    fromId: string,
+    signalType: 'offer' | 'answer' | 'ice',
+    payload: unknown
+  ) => {
+    let pc = peersRef.current.get(fromId);
+    if (!pc && signalType === 'offer') {
+      pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      peersRef.current.set(fromId, pc);
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          sendWs({
+            type: 'RTC_SIGNAL',
+            targetParticipantId: fromId,
+            signalType: 'ice',
+            payload: ev.candidate,
+          });
+        }
+      };
+      pc.ontrack = (ev) => {
+        setScreenStream(ev.streams[0] ?? new MediaStream([ev.track]));
+      };
+    }
+    if (!pc) return;
+    if (signalType === 'offer') {
+      await pc.setRemoteDescription(new RTCSessionDescription(payload as RTCSessionDescriptionInit));
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      sendWs({
+        type: 'RTC_SIGNAL',
+        targetParticipantId: fromId,
+        signalType: 'answer',
+        payload: answer,
+      });
+    } else if (signalType === 'answer') {
+      await pc.setRemoteDescription(new RTCSessionDescription(payload as RTCSessionDescriptionInit));
+    } else if (signalType === 'ice') {
+      await pc.addIceCandidate(new RTCIceCandidate(payload as RTCIceCandidateInit));
+    }
+  };
+
+  const startScreenShare = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      setScreenStream(stream);
+      setIsScreenShareActive(true);
+      sendWs({ type: 'SCREEN_SHARE_STATE', active: true });
+
+      const viewers = admittedParticipants.filter((p) => p.id !== store.me?.id);
+      for (const viewer of viewers) {
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        peersRef.current.set(viewer.id, pc);
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            sendWs({
+              type: 'RTC_SIGNAL',
+              targetParticipantId: viewer.id,
+              signalType: 'ice',
+              payload: ev.candidate,
+            });
+          }
+        };
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendWs({
+          type: 'RTC_SIGNAL',
+          targetParticipantId: viewer.id,
+          signalType: 'offer',
+          payload: offer,
+        });
+      }
+
+      stream.getVideoTracks()[0].onended = () => stopScreenShare();
+    } catch {
+      store.setBannerNotice('Screen sharing was cancelled or is unsupported on this browser.');
+    }
+  };
+
+  const stopScreenShare = () => {
+    screenStream?.getTracks().forEach((t) => t.stop());
+    setScreenStream(null);
+    setIsScreenShareActive(false);
+    peersRef.current.forEach((pc) => pc.close());
+    peersRef.current.clear();
+    sendWs({ type: 'SCREEN_SHARE_STATE', active: false });
   };
 
   const handleSetPanelCount = (count: number) => {
@@ -382,6 +487,19 @@ export default function RoomPage() {
               ))}
             </div>
           )}
+          {isCreator && (
+            <button
+              onClick={isScreenShareActive ? stopScreenShare : startScreenShare}
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                isScreenShareActive
+                  ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
+                  : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+              }`}
+            >
+              <Monitor className="mr-1 inline h-3.5 w-3.5" />
+              {isScreenShareActive ? 'Sharing' : 'Share Screen'}
+            </button>
+          )}
           <button
             onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
             className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
@@ -460,7 +578,14 @@ export default function RoomPage() {
           )}
 
           {/* 1-4 Panel Collaborative Grid */}
-          <div className="mx-auto max-w-6xl pb-16">
+          <div className="mx-auto max-w-6xl space-y-4 pb-16">
+            {isScreenShareActive && (
+              <ScreenShareSurface
+                stream={screenStream}
+                isCreator={isCreator}
+                onStopShare={isCreator ? stopScreenShare : undefined}
+              />
+            )}
             <PanelGrid
               roomId={roomId}
               panelCount={store.panelCount}
