@@ -7,6 +7,7 @@ import {
   FileText,
   HelpCircle,
   Highlighter,
+  Image as ImageIcon,
   LogOut,
   MessageSquare,
   PenTool,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
+import ImageSurface from '../engine/ImageSurface';
 import PdfSurface from '../engine/PdfSurface';
 import { savePrivateNote } from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
@@ -280,15 +282,26 @@ export default function RoomPage() {
             </button>
           ))}
           {canEdit && (
-            <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-              <Upload className="mr-1 inline h-3 w-3" /> PDF
-              <input
-                type="file"
-                accept="application/pdf"
-                className="hidden"
-                onChange={(e) => handleUploadMaterial(e, 'pdf')}
-              />
-            </label>
+            <>
+              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                <Upload className="mr-1 inline h-3 w-3" /> PDF
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  className="hidden"
+                  onChange={(e) => handleUploadMaterial(e, 'pdf')}
+                />
+              </label>
+              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                <ImageIcon className="mr-1 inline h-3 w-3" /> Image
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => handleUploadMaterial(e, 'image')}
+                />
+              </label>
+            </>
           )}
         </div>
 
@@ -376,6 +389,11 @@ export default function RoomPage() {
               <PdfSurface
                 url={`/api/rooms/${roomId}/media/${encodeURIComponent(activeDoc.r2_key)}`}
                 pageNumber={store.activePage}
+              />
+            ) : activeDoc.kind === 'image' && activeDoc.r2_key ? (
+              <ImageSurface
+                url={`/api/rooms/${roomId}/media/${encodeURIComponent(activeDoc.r2_key)}`}
+                alt={activeDoc.title}
               />
             ) : (
               <div className="h-[600px] w-full bg-white" />
