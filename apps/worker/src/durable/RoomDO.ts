@@ -837,6 +837,14 @@ export class RoomDO extends DurableObject<Env> {
         this.broadcastAdmitted({ type: 'SLOW_DOWN_COUNT', count: 0 });
         break;
       }
+      case 'REQUEST_EDIT': {
+        this.broadcastToRole('creator', {
+          type: 'EDIT_REQUESTED',
+          participantId: sender.id,
+          displayName: attachment.displayName,
+        });
+        break;
+      }
     }
   }
 

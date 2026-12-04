@@ -60,6 +60,7 @@ export default function RoomPage() {
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
+  const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
@@ -224,6 +225,14 @@ export default function RoomPage() {
             break;
           case 'SLOW_DOWN_COUNT':
             setSlowDownCount(msg.count);
+            break;
+          case 'EDIT_REQUESTED':
+            setEditRequest({ participantId: msg.participantId, displayName: msg.displayName });
+            break;
+          case 'REMOVED_FROM_ROOM':
+            closedByUser = true;
+            s.setBannerNotice(`Removed from classroom: ${msg.reason}. Your download snapshot is ready.`);
+            navigate(`/export/${roomId}`);
             break;
           case 'LEFT_SNAPSHOT_READY':
           case 'ROOM_ENDED':
@@ -688,6 +697,31 @@ export default function RoomPage() {
         </div>
       </header>
 
+      {editRequest && isCreator && (
+        <div className="flex items-center justify-between bg-[#EFF6FF] px-4 py-1.5 text-xs text-[#18181B] border-b border-[#E2DFD7]">
+          <span>
+            <strong>{editRequest.displayName}</strong> is requesting editing access.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                sendWs({
+                  type: 'TOGGLE_EDIT',
+                  participantId: editRequest.participantId,
+                  canEdit: true,
+                });
+                setEditRequest(null);
+              }}
+              className="rounded bg-[#2563EB] px-2.5 py-0.5 font-semibold text-white"
+            >
+              Grant
+            </button>
+            <button onClick={() => setEditRequest(null)} className="text-[#52525B]">
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
       {store.bannerNotice && (
         <div className="flex items-center justify-between bg-[#FFFBEB] px-4 py-1.5 text-xs text-[#B45309] border-b border-[#E2DFD7]">
           <span>{store.bannerNotice}</span>
@@ -824,6 +858,17 @@ export default function RoomPage() {
             >
               <Bookmark className="h-3.5 w-3.5" /> Save moment
             </button>
+            {!canEdit && !isCreator && (
+              <button
+                onClick={() => {
+                  sendWs({ type: 'REQUEST_EDIT' });
+                  store.setBannerNotice('Editing request sent to the creator.');
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-[#2563EB]/30 bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB]"
+              >
+                Request edit
+              </button>
+            )}
             <button
               onClick={() => sendWs({ type: 'SLOW_DOWN' })}
               title="Signal anonymously to slow down"
@@ -1107,20 +1152,39 @@ export default function RoomPage() {
                         <span className="ml-1.5 text-[10px] uppercase text-[#52525B]">{p.role}</span>
                       </div>
                       {isCreator && p.role !== 'creator' && (
-                        <label className="flex items-center gap-1.5">
-                          <input
-                            type="checkbox"
-                            checked={Boolean(p.can_edit)}
-                            onChange={(e) =>
-                              sendWs({
-                                type: 'TOGGLE_EDIT',
-                                participantId: p.id,
-                                canEdit: e.target.checked,
-                              })
-                            }
-                          />
-                          Can edit
-                        </label>
+                        <div className="flex items-center gap-2">
+                          <label className="flex items-center gap-1.5">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(p.can_edit)}
+                              onChange={(e) =>
+                                sendWs({
+                                  type: 'TOGGLE_EDIT',
+                                  participantId: p.id,
+                                  canEdit: e.target.checked,
+                                })
+                              }
+                            />
+                            Can edit
+                          </label>
+                          <button
+                            onClick={() => {
+                              const reason = window.prompt(
+                                `Reason for removing ${p.display_name} (recorded for accountability):`
+                              );
+                              if (reason && reason.trim().length >= 2) {
+                                sendWs({
+                                  type: 'REMOVE_PARTICIPANT',
+                                  participantId: p.id,
+                                  reason: reason.trim(),
+                                });
+                              }
+                            }}
+                            className="text-[11px] font-medium text-[#B91C1C] hover:underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       )}
                     </div>
                   ))}
