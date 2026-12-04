@@ -3,6 +3,7 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { useDeferredSwUpdate } from './lib/pwa';
 
 const HomePage = lazy(() => import('./pages/HomePage'));
+const DemoRoomPage = lazy(() => import('./pages/DemoRoomPage'));
 const HubPage = lazy(() => import('./pages/HubPage'));
 const JoinRoomPage = lazy(() => import('./pages/JoinRoomPage'));
 const RoomPage = lazy(() => import('./pages/RoomPage'));
@@ -33,6 +34,7 @@ export default function App() {
       >
         <Routes>
           <Route path="/" element={<HomePage />} />
+          <Route path="/demo" element={<DemoRoomPage />} />
           <Route path="/hub" element={<HubPage />} />
           <Route path="/join/:roomId" element={<JoinRoomPage />} />
           <Route path="/room/:roomId" element={<RoomPage />} />

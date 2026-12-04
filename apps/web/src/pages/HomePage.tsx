@@ -96,6 +96,12 @@ export default function HomePage() {
               Try now
               <ArrowRight className="h-4 w-4" />
             </Link>
+            <Link
+              to="/demo"
+              className="inline-flex items-center gap-2 rounded-md border border-[#E2DFD7] bg-white px-5 py-3 text-sm font-semibold text-[#18181B] transition hover:bg-[#F1EFEA]"
+            >
+              Try Live Demo Room
+            </Link>
           </div>
 
           {installNotice && (
