@@ -1,0 +1,306 @@
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import { Copy, Check, LogIn, Plus, UserPlus } from 'lucide-react';
+import { api } from '../lib/api';
+
+interface CreatorInfo {
+  id: string;
+  email: string;
+  displayName: string;
+}
+
+export default function HubPage() {
+  const navigate = useNavigate();
+  const [creator, setCreator] = useState<CreatorInfo | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [roomTitle, setRoomTitle] = useState('Computer Networks — Group Study');
+  const [defaultCanEdit, setDefaultCanEdit] = useState(false);
+  const [createdRoom, setCreatedRoom] = useState<{
+    roomId: string;
+    title: string;
+    passcode: string;
+  } | null>(null);
+  const [copiedField, setCopiedField] = useState<'link' | 'pass' | null>(null);
+
+  const [joinRoomId, setJoinRoomId] = useState('');
+
+  useEffect(() => {
+    api.api.auth.me.$get().then(async (res: Response) => {
+      if (res.ok) {
+        const data = await res.json();
+        setCreator(data.creator);
+      }
+    });
+  }, []);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    if (authMode === 'register') {
+      const res = await api.api.auth.register.$post({
+        json: { email, displayName, password },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError((data as any).error ?? 'Registration failed');
+        return;
+      }
+      setCreator((data as any).creator);
+    } else {
+      const res = await api.api.auth.login.$post({
+        json: { email, password },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError((data as any).error ?? 'Login failed');
+        return;
+      }
+      setCreator((data as any).creator);
+    }
+  };
+
+  const handleCreateRoom = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await api.api.rooms.$post({
+      json: { title: roomTitle, defaultCanEdit, startSurface: 'whiteboard' },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setCreatedRoom({ roomId: data.roomId, title: data.title, passcode: data.passcode });
+    }
+  };
+
+  const copyText = async (text: string, field: 'link' | 'pass') => {
+    await navigator.clipboard.writeText(text);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField(null), 1800);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F8F7F4] text-[#18181B]">
+      <header className="border-b border-[#E2DFD7] bg-white">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
+          <Link to="/" className="font-display text-base font-bold">
+            StudyTogether
+          </Link>
+          {creator && (
+            <span className="text-sm text-[#52525B]">
+              Signed in as <strong className="text-[#18181B]">{creator.displayName}</strong>
+            </span>
+          )}
+        </div>
+      </header>
+
+      <main className="mx-auto grid max-w-5xl gap-8 px-4 py-10 md:grid-cols-2">
+        {/* Left: Create Classroom (Creator Auth) */}
+        <section className="rounded-xl border border-[#E2DFD7] bg-white p-6">
+          <h1 className="font-display text-xl font-bold">Create a classroom</h1>
+          <p className="mt-1 text-sm text-[#52525B]">
+            Creator sign-in keeps your room ownership safe across refreshes.
+          </p>
+
+          {!creator ? (
+            <form onSubmit={handleAuthSubmit} className="mt-5 space-y-3.5">
+              <div className="flex gap-2 rounded-lg bg-[#F1EFEA] p-1 text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('login')}
+                  className={`flex-1 rounded-md py-1.5 ${authMode === 'login' ? 'bg-white shadow-xs' : ''}`}
+                >
+                  <LogIn className="mr-1 inline h-3.5 w-3.5" /> Sign in
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAuthMode('register')}
+                  className={`flex-1 rounded-md py-1.5 ${authMode === 'register' ? 'bg-white shadow-xs' : ''}`}
+                >
+                  <UserPlus className="mr-1 inline h-3.5 w-3.5" /> Create creator account
+                </button>
+              </div>
+
+              {authMode === 'register' && (
+                <div>
+                  <label className="block text-xs font-medium text-[#52525B]">Your name</label>
+                  <input
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Mukesh"
+                    className="mt-1 w-full rounded-md border border-[#E2DFD7] px-3 py-2 text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-[#52525B]">Email</label>
+                <input
+                  required
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="mt-1 w-full rounded-md border border-[#E2DFD7] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#52525B]">Password (min 8 chars)</label>
+                <input
+                  required
+                  minLength={8}
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[#E2DFD7] px-3 py-2 text-sm"
+                />
+              </div>
+
+              {authError && <p className="text-xs text-[#B91C1C]">{authError}</p>}
+
+              <button
+                type="submit"
+                className="w-full rounded-md bg-[#18181B] py-2.5 text-sm font-semibold text-white hover:bg-zinc-800"
+              >
+                {authMode === 'login' ? 'Sign in to create' : 'Create account'}
+              </button>
+            </form>
+          ) : createdRoom ? (
+            <div className="mt-5 space-y-4 rounded-lg border border-[#E2DFD7] bg-[#F8F7F4] p-4">
+              <div>
+                <p className="text-xs font-medium text-[#15803D]">Classroom ready</p>
+                <h2 className="font-display text-lg font-bold">{createdRoom.title}</h2>
+              </div>
+
+              <div className="space-y-2 text-sm">
+                <div className="flex items-center justify-between rounded-md border border-[#E2DFD7] bg-white px-3 py-2">
+                  <span className="truncate font-mono-code text-xs">
+                    {`${window.location.origin}/join/${createdRoom.roomId}`}
+                  </span>
+                  <button
+                    onClick={() =>
+                      copyText(`${window.location.origin}/join/${createdRoom.roomId}`, 'link')
+                    }
+                    className="ml-2 inline-flex items-center gap-1 rounded bg-[#F1EFEA] px-2.5 py-1 text-xs font-medium"
+                  >
+                    {copiedField === 'link' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    Copy link
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between rounded-md border border-[#E2DFD7] bg-white px-3 py-2">
+                  <span className="font-mono-code text-base font-bold tracking-widest">
+                    {createdRoom.passcode}
+                  </span>
+                  <button
+                    onClick={() => copyText(createdRoom.passcode, 'pass')}
+                    className="ml-2 inline-flex items-center gap-1 rounded bg-[#F1EFEA] px-2.5 py-1 text-xs font-medium"
+                  >
+                    {copiedField === 'pass' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    Copy password
+                  </button>
+                </div>
+              </div>
+
+              <button
+                onClick={() => navigate(`/room/${createdRoom.roomId}`)}
+                className="w-full rounded-md bg-[#2563EB] py-2.5 text-sm font-semibold text-white hover:bg-[#1D4ED8]"
+              >
+                Enter classroom
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={handleCreateRoom} className="mt-5 space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#52525B]">Classroom title</label>
+                <input
+                  required
+                  value={roomTitle}
+                  onChange={(e) => setRoomTitle(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-[#E2DFD7] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#52525B] mb-1.5">
+                  Initial editing permission
+                </label>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setDefaultCanEdit(false)}
+                    className={`rounded-md border p-3 text-left ${
+                      !defaultCanEdit
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#18181B]'
+                        : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                    }`}
+                  >
+                    <strong className="block">Only I can edit</strong>
+                    Students ask, reply &amp; take private notes.
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDefaultCanEdit(true)}
+                    className={`rounded-md border p-3 text-left ${
+                      defaultCanEdit
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#18181B]'
+                        : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                    }`}
+                  >
+                    <strong className="block">Everyone can edit</strong>
+                    All admitted peers can draw &amp; upload.
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-[#2563EB] py-2.5 text-sm font-semibold text-white hover:bg-[#1D4ED8]"
+              >
+                <Plus className="h-4 w-4" /> Create room &amp; generate 6-char password
+              </button>
+            </form>
+          )}
+        </section>
+
+        {/* Right: Join as Student (No Signup) */}
+        <section className="rounded-xl border border-[#E2DFD7] bg-white p-6 h-fit">
+          <h2 className="font-display text-xl font-bold">Join a classroom</h2>
+          <p className="mt-1 text-sm text-[#52525B]">
+            No account required. Paste the room ID or open an invite link directly.
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!joinRoomId.trim()) return;
+              const extracted = joinRoomId.trim().split('/join/').pop() ?? joinRoomId.trim();
+              navigate(`/join/${extracted}`);
+            }}
+            className="mt-5 space-y-3"
+          >
+            <div>
+              <label className="block text-xs font-medium text-[#52525B]">Room link or ID</label>
+              <input
+                required
+                value={joinRoomId}
+                onChange={(e) => setJoinRoomId(e.target.value)}
+                placeholder="e.g. a1b2c3d4e5 or full invite URL"
+                className="mt-1 w-full rounded-md border border-[#E2DFD7] px-3 py-2 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              className="w-full rounded-md border border-[#E2DFD7] bg-[#F8F7F4] py-2.5 text-sm font-semibold hover:bg-[#F1EFEA]"
+            >
+              Continue to password &amp; waiting room
+            </button>
+          </form>
+        </section>
+      </main>
+    </div>
+  );
+}

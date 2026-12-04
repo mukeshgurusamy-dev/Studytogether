@@ -1,0 +1,851 @@
+import { DurableObject } from 'cloudflare:workers';
+import {
+  ClientWsMessageSchema,
+  ROOM_LIMITS,
+  type PanelConfig,
+} from '@studytogether/shared';
+import type { Env } from '../env.js';
+
+interface WsAttachment {
+  participantId: string;
+  displayName: string;
+  role: 'creator' | 'editor' | 'viewer';
+}
+
+export class RoomDO extends DurableObject<Env> {
+  private sql: SqlStorage;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    ctx.blockConcurrencyWhile(async () => {
+      this.initSchema();
+    });
+  }
+
+  private initSchema() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS room_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS participants (
+        id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL,
+        can_edit INTEGER NOT NULL DEFAULT 0,
+        removed_reason TEXT,
+        joined_at INTEGER NOT NULL,
+        left_seq INTEGER,
+        left_chunk_index INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS documents (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        slot_index INTEGER NOT NULL,
+        version INTEGER NOT NULL DEFAULT 1,
+        title TEXT NOT NULL,
+        r2_key TEXT,
+        page_count INTEGER NOT NULL DEFAULT 1,
+        is_active INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS operations (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        op_id TEXT NOT NULL UNIQUE,
+        author_id TEXT NOT NULL,
+        doc_id TEXT NOT NULL,
+        doc_version INTEGER NOT NULL,
+        page INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS questions (
+        id TEXT PRIMARY KEY,
+        seq INTEGER NOT NULL,
+        author_id TEXT NOT NULL,
+        author_display TEXT NOT NULL,
+        is_anonymous INTEGER NOT NULL DEFAULT 0,
+        doc_id TEXT NOT NULL,
+        doc_version INTEGER NOT NULL,
+        page INTEGER NOT NULL,
+        anchor_x REAL,
+        anchor_y REAL,
+        video_timestamp REAL,
+        body TEXT NOT NULL,
+        attachment_r2_key TEXT,
+        resolution_status TEXT NOT NULL DEFAULT 'open',
+        supporter_count INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS question_replies (
+        id TEXT PRIMARY KEY,
+        question_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        author_id TEXT NOT NULL,
+        author_display TEXT NOT NULL,
+        is_anonymous INTEGER NOT NULL DEFAULT 0,
+        body TEXT NOT NULL,
+        attachment_r2_key TEXT,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS recording_chunks (
+        chunk_index INTEGER PRIMARY KEY,
+        r2_key TEXT NOT NULL,
+        recorded_up_to_seq INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+  }
+
+  private getCurrentSeq(): number {
+    const row = this.sql
+      .exec<{ max_seq: number | null }>('SELECT MAX(seq) as max_seq FROM operations')
+      .one();
+    return row.max_seq ?? 0;
+  }
+
+  private getMeta(key: string): string | null {
+    const rows = this.sql
+      .exec<{ value: string }>('SELECT value FROM room_meta WHERE key = ?', key)
+      .toArray();
+    return rows.length > 0 ? rows[0].value : null;
+  }
+
+  private setMeta(key: string, value: string) {
+    this.sql.exec(
+      'INSERT INTO room_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      key,
+      value
+    );
+  }
+
+  async initRoom(params: {
+    roomId: string;
+    title: string;
+    creatorId: string;
+    creatorName: string;
+    defaultCanEdit: boolean;
+  }) {
+    this.setMeta('roomId', params.roomId);
+    this.setMeta('title', params.title);
+    this.setMeta('creatorId', params.creatorId);
+    this.setMeta('defaultCanEdit', params.defaultCanEdit ? '1' : '0');
+    this.setMeta('status', 'active');
+
+    const now = Date.now();
+    this.sql.exec(
+      `INSERT OR IGNORE INTO participants (id, display_name, role, status, can_edit, joined_at)
+       VALUES (?, ?, 'creator', 'admitted', 1, ?)`,
+      params.creatorId,
+      params.creatorName,
+      now
+    );
+
+    const wbId = 'wb-default';
+    this.sql.exec(
+      `INSERT OR IGNORE INTO documents (id, kind, slot_index, version, title, page_count, is_active, created_at)
+       VALUES (?, 'whiteboard', 1, 1, 'Shared Whiteboard', 1, 1, ?)`,
+      wbId,
+      now
+    );
+
+    const defaultLayout: PanelConfig[] = [
+      { panelId: 'p1', docId: wbId, page: 1, videoTime: 0, isPlaying: false },
+    ];
+    this.setMeta('layout', JSON.stringify({ panelCount: 1, panels: defaultLayout }));
+    this.setMeta('presenterDoc', JSON.stringify({ docId: wbId, page: 1 }));
+  }
+
+  async requestJoin(params: { participantId: string; displayName: string }) {
+    const status = this.getMeta('status');
+    if (status === 'ended') {
+      return { ok: false as const, error: 'Classroom has already ended' };
+    }
+
+    const admittedCount = this.sql
+      .exec<{ cnt: number }>(
+        "SELECT COUNT(*) as cnt FROM participants WHERE status = 'admitted'"
+      )
+      .one().cnt;
+
+    if (admittedCount >= ROOM_LIMITS.MAX_PARTICIPANTS) {
+      return { ok: false as const, error: 'Classroom is at full capacity' };
+    }
+
+    const existing = this.sql
+      .exec<{ id: string; status: string; can_edit: number }>(
+        'SELECT id, status, can_edit FROM participants WHERE id = ?',
+        params.participantId
+      )
+      .toArray();
+
+    if (existing.length > 0) {
+      return {
+        ok: true as const,
+        status: existing[0].status,
+        canEdit: Boolean(existing[0].can_edit),
+      };
+    }
+
+    const defaultCanEdit = this.getMeta('defaultCanEdit') === '1';
+    this.sql.exec(
+      `INSERT INTO participants (id, display_name, role, status, can_edit, joined_at)
+       VALUES (?, ?, ?, 'waiting', ?, ?)`,
+      params.participantId,
+      params.displayName,
+      defaultCanEdit ? 'editor' : 'viewer',
+      defaultCanEdit ? 1 : 0,
+      Date.now()
+    );
+
+    this.broadcastToRole('creator', {
+      type: 'PARTICIPANT_WAITING',
+      participant: {
+        id: params.participantId,
+        displayName: params.displayName,
+        status: 'waiting',
+      },
+    });
+
+    return { ok: true as const, status: 'waiting', canEdit: defaultCanEdit };
+  }
+
+  async getParticipantStatus(participantId: string) {
+    const rows = this.sql
+      .exec<{ id: string; status: string; role: string; can_edit: number; removed_reason: string | null }>(
+        'SELECT id, status, role, can_edit, removed_reason FROM participants WHERE id = ?',
+        participantId
+      )
+      .toArray();
+    return rows[0] ?? null;
+  }
+
+  async registerDocument(params: {
+    participantId: string;
+    kind: 'pdf' | 'image' | 'video';
+    slotIndex: number;
+    title: string;
+    r2Key: string;
+    pageCount: number;
+  }) {
+    const p = await this.getParticipantStatus(params.participantId);
+    if (!p || p.status !== 'admitted' || !p.can_edit) {
+      return { ok: false as const, error: 'Editing permission required' };
+    }
+
+    const prev = this.sql
+      .exec<{ version: number }>(
+        'SELECT MAX(version) as version FROM documents WHERE kind = ? AND slot_index = ?',
+        params.kind,
+        params.slotIndex
+      )
+      .one();
+
+    const nextVersion = (prev.version ?? 0) + 1;
+    const docId = `${params.kind}-${params.slotIndex}-v${nextVersion}`;
+
+    this.sql.exec(
+      'UPDATE documents SET is_active = 0 WHERE kind = ? AND slot_index = ?',
+      params.kind,
+      params.slotIndex
+    );
+
+    this.sql.exec(
+      `INSERT INTO documents (id, kind, slot_index, version, title, r2_key, page_count, is_active, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      docId,
+      params.kind,
+      params.slotIndex,
+      nextVersion,
+      params.title,
+      params.r2Key,
+      params.pageCount,
+      Date.now()
+    );
+
+    const doc = {
+      id: docId,
+      kind: params.kind,
+      slotIndex: params.slotIndex,
+      version: nextVersion,
+      title: params.title,
+      r2Key: params.r2Key,
+      pageCount: params.pageCount,
+      isActive: true,
+    };
+
+    this.broadcastAdmitted({ type: 'DOCUMENT_ADDED', document: doc });
+    return { ok: true as const, document: doc };
+  }
+
+  async registerRecordingChunk(params: {
+    participantId: string;
+    chunkIndex: number;
+    r2Key: string;
+    durationMs: number;
+  }) {
+    const p = await this.getParticipantStatus(params.participantId);
+    if (!p || p.role !== 'creator') {
+      return { ok: false as const, error: 'Creator only' };
+    }
+    const seq = this.getCurrentSeq();
+    this.sql.exec(
+      `INSERT OR REPLACE INTO recording_chunks (chunk_index, r2_key, recorded_up_to_seq, duration_ms, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      params.chunkIndex,
+      params.r2Key,
+      seq,
+      params.durationMs,
+      Date.now()
+    );
+    return { ok: true as const };
+  }
+
+  async getExportSnapshot(participantId: string) {
+    const p = await this.getParticipantStatus(participantId);
+    if (!p || (p.status !== 'admitted' && p.status !== 'left' && p.status !== 'removed')) {
+      return null;
+    }
+
+    const row = this.sql
+      .exec<{ left_seq: number | null; left_chunk_index: number | null }>(
+        'SELECT left_seq, left_chunk_index FROM participants WHERE id = ?',
+        participantId
+      )
+      .one();
+
+    const maxSeq = row.left_seq ?? this.getCurrentSeq();
+
+    const docs = this.sql
+      .exec('SELECT * FROM documents ORDER BY created_at ASC')
+      .toArray();
+
+    const ops = this.sql
+      .exec(
+        'SELECT seq, op_id, doc_id, doc_version, page, kind, payload_json, undone FROM operations WHERE seq <= ? AND undone = 0 ORDER BY seq ASC',
+        maxSeq
+      )
+      .toArray();
+
+    const rawQuestions = this.sql
+      .exec(
+        'SELECT id, seq, author_id, author_display, is_anonymous, doc_id, doc_version, page, anchor_x, anchor_y, video_timestamp, body, attachment_r2_key, resolution_status, supporter_count, created_at FROM questions WHERE seq <= ? ORDER BY seq ASC',
+        maxSeq
+      )
+      .toArray();
+
+    const rawReplies = this.sql
+      .exec(
+        'SELECT id, question_id, seq, author_id, author_display, is_anonymous, body, attachment_r2_key, created_at FROM question_replies WHERE seq <= ? ORDER BY seq ASC',
+        maxSeq
+      )
+      .toArray();
+
+    const chunks =
+      row.left_chunk_index !== null
+        ? this.sql
+            .exec(
+              'SELECT chunk_index, r2_key, duration_ms FROM recording_chunks WHERE chunk_index <= ? ORDER BY chunk_index ASC',
+              row.left_chunk_index
+            )
+            .toArray()
+        : this.sql
+            .exec('SELECT chunk_index, r2_key, duration_ms FROM recording_chunks ORDER BY chunk_index ASC')
+            .toArray();
+
+    return {
+      roomTitle: this.getMeta('title') ?? 'StudyTogether Session',
+      roomStatus: this.getMeta('status') ?? 'active',
+      snapshotSeq: maxSeq,
+      documents: docs,
+      operations: ops,
+      questions: rawQuestions.map((q) => ({
+        ...q,
+        author_id: q.is_anonymous ? undefined : q.author_id,
+      })),
+      replies: rawReplies.map((r) => ({
+        ...r,
+        author_id: r.is_anonymous ? undefined : r.author_id,
+      })),
+      recordingChunks: chunks,
+    };
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const participantId = url.searchParams.get('participantId');
+    if (!participantId) {
+      return new Response('Missing participantId', { status: 400 });
+    }
+
+    const participant = await this.getParticipantStatus(participantId);
+    if (!participant || participant.status === 'declined' || participant.status === 'removed') {
+      return new Response('Forbidden', { status: 403 });
+    }
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+
+    const attachment: WsAttachment = {
+      participantId,
+      displayName: url.searchParams.get('displayName') ?? 'Student',
+      role: participant.role as 'creator' | 'editor' | 'viewer',
+    };
+    server.serializeAttachment(attachment);
+    this.ctx.acceptWebSocket(server);
+
+    if (participant.status === 'admitted') {
+      server.send(JSON.stringify({ type: 'ROOM_STATE', state: this.buildRoomState(participantId) }));
+    } else {
+      server.send(JSON.stringify({ type: 'WAITING_ROOM', status: participant.status }));
+    }
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private buildRoomState(viewerId: string) {
+    const participants = this.sql
+      .exec('SELECT id, display_name, role, status, can_edit FROM participants ORDER BY joined_at ASC')
+      .toArray();
+    const documents = this.sql
+      .exec('SELECT * FROM documents WHERE is_active = 1 ORDER BY kind ASC, slot_index ASC')
+      .toArray();
+    const operations = this.sql
+      .exec('SELECT seq, op_id, author_id, doc_id, doc_version, page, kind, payload_json, undone FROM operations WHERE undone = 0 ORDER BY seq ASC')
+      .toArray();
+    const questions = this.sql
+      .exec('SELECT id, seq, author_id, author_display, is_anonymous, doc_id, doc_version, page, anchor_x, anchor_y, video_timestamp, body, attachment_r2_key, resolution_status, supporter_count, created_at FROM questions ORDER BY seq ASC')
+      .toArray();
+    const replies = this.sql
+      .exec('SELECT id, question_id, seq, author_id, author_display, is_anonymous, body, attachment_r2_key, created_at FROM question_replies ORDER BY seq ASC')
+      .toArray();
+
+    const layoutRaw = this.getMeta('layout');
+    const presenterRaw = this.getMeta('presenterDoc');
+
+    return {
+      roomId: this.getMeta('roomId'),
+      title: this.getMeta('title'),
+      status: this.getMeta('status'),
+      me: participants.find((p) => p.id === viewerId) ?? null,
+      participants,
+      documents,
+      layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
+      presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
+      operations,
+      questions: questions.map((q) => ({
+        ...q,
+        isMine: q.author_id === viewerId,
+        author_id: q.is_anonymous ? undefined : q.author_id,
+      })),
+      replies: replies.map((r) => ({
+        ...r,
+        author_id: r.is_anonymous ? undefined : r.author_id,
+      })),
+    };
+  }
+
+  async webSocketMessage(ws: WebSocket, rawMessage: string | ArrayBuffer) {
+    if (typeof rawMessage !== 'string') return;
+    const attachment = ws.deserializeAttachment() as WsAttachment | null;
+    if (!attachment) return;
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawMessage);
+    } catch {
+      ws.send(JSON.stringify({ type: 'ERROR', message: 'Invalid JSON' }));
+      return;
+    }
+
+    const parsed = ClientWsMessageSchema.safeParse(parsedJson);
+    if (!parsed.success) {
+      ws.send(JSON.stringify({ type: 'ERROR', message: 'Invalid message payload' }));
+      return;
+    }
+
+    const msg = parsed.data;
+    const sender = await this.getParticipantStatus(attachment.participantId);
+    if (!sender || sender.status !== 'admitted') {
+      ws.send(JSON.stringify({ type: 'ERROR', message: 'Not admitted to classroom' }));
+      return;
+    }
+
+    const roomStatus = this.getMeta('status');
+    if (roomStatus === 'ended' && msg.type !== 'LEAVE_EARLY') {
+      ws.send(JSON.stringify({ type: 'ERROR', message: 'Classroom has ended' }));
+      return;
+    }
+
+    switch (msg.type) {
+      case 'ADMIT_PARTICIPANT': {
+        if (sender.role !== 'creator') return;
+        this.sql.exec(
+          "UPDATE participants SET status = 'admitted' WHERE id = ? AND status = 'waiting'",
+          msg.participantId
+        );
+        this.sendToParticipant(msg.participantId, {
+          type: 'ROOM_STATE',
+          state: this.buildRoomState(msg.participantId),
+        });
+        this.broadcastAdmitted({
+          type: 'PARTICIPANTS_UPDATED',
+          participants: this.sql
+            .exec('SELECT id, display_name, role, status, can_edit FROM participants ORDER BY joined_at ASC')
+            .toArray(),
+        });
+        break;
+      }
+      case 'DECLINE_PARTICIPANT': {
+        if (sender.role !== 'creator') return;
+        this.sql.exec(
+          "UPDATE participants SET status = 'declined' WHERE id = ? AND status = 'waiting'",
+          msg.participantId
+        );
+        this.sendToParticipant(msg.participantId, { type: 'ADMISSION_DECLINED' });
+        break;
+      }
+      case 'TOGGLE_EDIT': {
+        if (sender.role !== 'creator') return;
+        this.sql.exec(
+          "UPDATE participants SET can_edit = ?, role = ? WHERE id = ? AND role != 'creator'",
+          msg.canEdit ? 1 : 0,
+          msg.canEdit ? 'editor' : 'viewer',
+          msg.participantId
+        );
+        this.broadcastAdmitted({
+          type: 'PERMISSION_CHANGED',
+          participantId: msg.participantId,
+          canEdit: msg.canEdit,
+        });
+        break;
+      }
+      case 'REMOVE_PARTICIPANT': {
+        if (sender.role !== 'creator') return;
+        const seq = this.getCurrentSeq();
+        const maxChunk =
+          this.sql
+            .exec<{ idx: number | null }>('SELECT MAX(chunk_index) as idx FROM recording_chunks')
+            .one().idx ?? -1;
+        this.sql.exec(
+          "UPDATE participants SET status = 'removed', can_edit = 0, removed_reason = ?, left_seq = ?, left_chunk_index = ? WHERE id = ? AND role != 'creator'",
+          msg.reason,
+          seq,
+          maxChunk,
+          msg.participantId
+        );
+        this.sendToParticipant(msg.participantId, {
+          type: 'REMOVED_FROM_ROOM',
+          reason: msg.reason,
+        });
+        this.broadcastAdmitted({
+          type: 'PARTICIPANTS_UPDATED',
+          participants: this.sql
+            .exec('SELECT id, display_name, role, status, can_edit FROM participants ORDER BY joined_at ASC')
+            .toArray(),
+        });
+        break;
+      }
+      case 'OP_COMMIT': {
+        if (!sender.can_edit) {
+          ws.send(
+            JSON.stringify({
+              type: 'ERROR_PERMISSION_REVOKED',
+              opId: msg.opId,
+              message: 'Editing permission was removed; kept as local draft.',
+            })
+          );
+          return;
+        }
+        const now = Date.now();
+        const res = this.sql.exec(
+          `INSERT OR IGNORE INTO operations (op_id, author_id, doc_id, doc_version, page, kind, payload_json, undone, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+          msg.opId,
+          sender.id,
+          msg.docId,
+          msg.docVersion,
+          msg.page,
+          msg.kind,
+          JSON.stringify(msg.payload),
+          now
+        );
+        const inserted = this.sql
+          .exec<{ seq: number }>('SELECT seq FROM operations WHERE op_id = ?', msg.opId)
+          .toArray();
+        if (inserted.length > 0 && res.rowsWritten > 0) {
+          this.broadcastAdmitted({
+            type: 'OP_BROADCAST',
+            op: {
+              seq: inserted[0].seq,
+              opId: msg.opId,
+              authorId: sender.id,
+              docId: msg.docId,
+              docVersion: msg.docVersion,
+              page: msg.page,
+              kind: msg.kind,
+              payload: msg.payload,
+            },
+          });
+        }
+        break;
+      }
+      case 'OP_UNDO': {
+        if (!sender.can_edit) return;
+        const lastOp = this.sql
+          .exec<{ seq: number; op_id: string }>(
+            'SELECT seq, op_id FROM operations WHERE author_id = ? AND undone = 0 ORDER BY seq DESC LIMIT 1',
+            sender.id
+          )
+          .toArray();
+        if (lastOp.length > 0) {
+          this.sql.exec('UPDATE operations SET undone = 1 WHERE seq = ?', lastOp[0].seq);
+          this.broadcastAdmitted({
+            type: 'OP_UNDONE',
+            opId: lastOp[0].op_id,
+            seq: lastOp[0].seq,
+          });
+        }
+        break;
+      }
+      case 'CURSOR_MOVE': {
+        this.broadcastAdmitted(
+          {
+            type: 'CURSOR_BROADCAST',
+            participantId: sender.id,
+            displayName: attachment.displayName,
+            docId: msg.docId,
+            page: msg.page,
+            x: msg.x,
+            y: msg.y,
+            isLaser: msg.isLaser,
+          },
+          sender.id
+        );
+        break;
+      }
+      case 'LAYOUT_UPDATE': {
+        if (sender.role !== 'creator') return;
+        const layout = { panelCount: msg.panelCount, panels: msg.panels };
+        this.setMeta('layout', JSON.stringify(layout));
+        this.broadcastAdmitted({ type: 'LAYOUT_UPDATED', layout });
+        break;
+      }
+      case 'PRESENTER_NAVIGATE': {
+        if (sender.role !== 'creator') return;
+        const presenter = { docId: msg.docId, page: msg.page };
+        this.setMeta('presenterDoc', JSON.stringify(presenter));
+        this.broadcastAdmitted({ type: 'PRESENTER_NAVIGATED', presenter });
+        break;
+      }
+      case 'QUESTION_ADD': {
+        const qId = crypto.randomUUID();
+        const seq = this.getCurrentSeq();
+        const now = Date.now();
+        const authorDisplay = msg.isAnonymous ? 'Anonymous' : attachment.displayName;
+        this.sql.exec(
+          `INSERT INTO questions (id, seq, author_id, author_display, is_anonymous, doc_id, doc_version, page, anchor_x, anchor_y, video_timestamp, body, attachment_r2_key, resolution_status, supporter_count, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?)`,
+          qId,
+          seq,
+          sender.id,
+          authorDisplay,
+          msg.isAnonymous ? 1 : 0,
+          msg.docId,
+          msg.docVersion,
+          msg.page,
+          msg.anchorX,
+          msg.anchorY,
+          msg.videoTimestamp,
+          msg.body,
+          msg.attachmentR2Key,
+          now
+        );
+        this.broadcastAdmitted({
+          type: 'QUESTION_ADDED',
+          clientTempId: msg.clientTempId,
+          question: {
+            id: qId,
+            seq,
+            author_id: msg.isAnonymous ? undefined : sender.id,
+            author_display: authorDisplay,
+            is_anonymous: msg.isAnonymous ? 1 : 0,
+            doc_id: msg.docId,
+            doc_version: msg.docVersion,
+            page: msg.page,
+            anchor_x: msg.anchorX,
+            anchor_y: msg.anchorY,
+            video_timestamp: msg.videoTimestamp,
+            body: msg.body,
+            attachment_r2_key: msg.attachmentR2Key,
+            resolution_status: 'open',
+            supporter_count: 1,
+            created_at: now,
+          },
+        });
+        break;
+      }
+      case 'QUESTION_REPLY': {
+        const rId = crypto.randomUUID();
+        const seq = this.getCurrentSeq();
+        const now = Date.now();
+        const authorDisplay = msg.isAnonymous ? 'Anonymous' : attachment.displayName;
+        this.sql.exec(
+          `INSERT INTO question_replies (id, question_id, seq, author_id, author_display, is_anonymous, body, attachment_r2_key, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          rId,
+          msg.questionId,
+          seq,
+          sender.id,
+          authorDisplay,
+          msg.isAnonymous ? 1 : 0,
+          msg.body,
+          msg.attachmentR2Key,
+          now
+        );
+        this.broadcastAdmitted({
+          type: 'QUESTION_REPLIED',
+          reply: {
+            id: rId,
+            question_id: msg.questionId,
+            seq,
+            author_id: msg.isAnonymous ? undefined : sender.id,
+            author_display: authorDisplay,
+            is_anonymous: msg.isAnonymous ? 1 : 0,
+            body: msg.body,
+            attachment_r2_key: msg.attachmentR2Key,
+            created_at: now,
+          },
+        });
+        break;
+      }
+      case 'QUESTION_SUPPORT': {
+        this.sql.exec(
+          'UPDATE questions SET supporter_count = supporter_count + 1 WHERE id = ?',
+          msg.questionId
+        );
+        const updated = this.sql
+          .exec<{ supporter_count: number }>(
+            'SELECT supporter_count FROM questions WHERE id = ?',
+            msg.questionId
+          )
+          .toArray();
+        if (updated.length > 0) {
+          this.broadcastAdmitted({
+            type: 'QUESTION_SUPPORTED',
+            questionId: msg.questionId,
+            supporterCount: updated[0].supporter_count,
+          });
+        }
+        break;
+      }
+      case 'QUESTION_RESOLVE': {
+        const q = this.sql
+          .exec<{ author_id: string }>('SELECT author_id FROM questions WHERE id = ?', msg.questionId)
+          .toArray();
+        if (q.length === 0 || q[0].author_id !== sender.id) {
+          ws.send(JSON.stringify({ type: 'ERROR', message: 'Only the asker can change resolution' }));
+          return;
+        }
+        this.sql.exec(
+          'UPDATE questions SET resolution_status = ? WHERE id = ?',
+          msg.status,
+          msg.questionId
+        );
+        this.broadcastAdmitted({
+          type: 'QUESTION_RESOLVED',
+          questionId: msg.questionId,
+          status: msg.status,
+        });
+        break;
+      }
+      case 'LEAVE_EARLY': {
+        const seq = this.getCurrentSeq();
+        const maxChunk =
+          this.sql
+            .exec<{ idx: number | null }>('SELECT MAX(chunk_index) as idx FROM recording_chunks')
+            .one().idx ?? -1;
+        this.sql.exec(
+          "UPDATE participants SET status = 'left', can_edit = 0, left_seq = ?, left_chunk_index = ? WHERE id = ?",
+          seq,
+          maxChunk,
+          sender.id
+        );
+        ws.send(JSON.stringify({ type: 'LEFT_SNAPSHOT_READY', leftSeq: seq }));
+        this.broadcastAdmitted(
+          {
+            type: 'PARTICIPANTS_UPDATED',
+            participants: this.sql
+              .exec('SELECT id, display_name, role, status, can_edit FROM participants ORDER BY joined_at ASC')
+              .toArray(),
+          },
+          sender.id
+        );
+        break;
+      }
+      case 'END_ROOM': {
+        if (sender.role !== 'creator') return;
+        this.setMeta('status', 'ended');
+        this.broadcastAdmitted({ type: 'ROOM_ENDED' });
+        break;
+      }
+    }
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    ws.close(code, reason);
+  }
+
+  private sendToParticipant(participantId: string, payload: unknown) {
+    const json = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.participantId === participantId) {
+        try {
+          ws.send(json);
+        } catch {
+          // ignore closed socket
+        }
+      }
+    }
+  }
+
+  private broadcastToRole(role: 'creator' | 'editor' | 'viewer', payload: unknown) {
+    const json = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.role === role) {
+        try {
+          ws.send(json);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  private broadcastAdmitted(payload: unknown, excludeParticipantId?: string) {
+    const admittedIds = new Set(
+      this.sql
+        .exec<{ id: string }>("SELECT id FROM participants WHERE status = 'admitted'")
+        .toArray()
+        .map((r) => r.id)
+    );
+    const json = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att && admittedIds.has(att.participantId) && att.participantId !== excludeParticipantId) {
+        try {
+          ws.send(json);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,675 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  CheckCircle2,
+  Download,
+  Eraser,
+  FileText,
+  HelpCircle,
+  Highlighter,
+  LogOut,
+  MessageSquare,
+  PenTool,
+  Radio,
+  Sparkles,
+  StickyNote,
+  ThumbsUp,
+  Undo2,
+  Upload,
+  Users,
+} from 'lucide-react';
+import { ROOM_LIMITS } from '@studytogether/shared';
+import AnnotationCanvas from '../engine/AnnotationCanvas';
+import PdfSurface from '../engine/PdfSurface';
+import { savePrivateNote } from '../lib/offline-db';
+import { useRoomStore } from '../store/useRoomStore';
+
+export default function RoomPage() {
+  const { roomId = '' } = useParams();
+  const navigate = useNavigate();
+  const wsRef = useRef<WebSocket | null>(null);
+
+  const store = useRoomStore();
+  const [drawerTab, setDrawerTab] = useState<'qa' | 'participants' | 'notes' | null>('qa');
+  const [qaFilter, setQaFilter] = useState<'unanswered' | 'supported' | 'mine'>('unanswered');
+  const [questionBody, setQuestionBody] = useState('');
+  const [isAnonymous, setIsAnonymous] = useState(false);
+  const [pendingPin, setPendingPin] = useState<{ x: number; y: number } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<string | null>(null);
+  const [replyBody, setReplyBody] = useState('');
+  const [myNoteText, setMyNoteText] = useState('');
+  const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
+
+  const isCreator = store.me?.role === 'creator';
+  const canEdit = Boolean(store.me?.can_edit);
+  const activeDoc =
+    store.documents.find((d) => d.id === store.activeDocId) ??
+    store.documents[0] ?? {
+      id: 'wb-default',
+      kind: 'whiteboard' as const,
+      slot_index: 1,
+      version: 1,
+      title: 'Shared Whiteboard',
+      r2_key: null,
+      page_count: 1,
+      is_active: 1,
+    };
+
+  const sendWs = useCallback((payload: unknown) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(payload));
+    }
+  }, []);
+
+  useEffect(() => {
+    let closedByUser = false;
+    let reconnectTimer: number | undefined;
+
+    const connect = () => {
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/rooms/${roomId}`);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        useRoomStore.getState().setConnectionState('saved');
+      };
+
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        const s = useRoomStore.getState();
+        switch (msg.type) {
+          case 'ROOM_STATE':
+            s.hydrateRoomState(msg.state);
+            break;
+          case 'PARTICIPANT_WAITING':
+            s.addWaitingParticipant(msg.participant);
+            break;
+          case 'PARTICIPANTS_UPDATED':
+            s.setParticipants(msg.participants);
+            break;
+          case 'PERMISSION_CHANGED':
+            s.updatePermission(msg.participantId, msg.canEdit);
+            break;
+          case 'OP_BROADCAST':
+            s.addOperation(msg.op);
+            break;
+          case 'OP_UNDONE':
+            s.markOpUndone(msg.opId);
+            break;
+          case 'DOCUMENT_ADDED':
+            s.addDocument({
+              ...msg.document,
+              slot_index: msg.document.slotIndex,
+              r2_key: msg.document.r2Key,
+              page_count: msg.document.pageCount,
+            });
+            break;
+          case 'PRESENTER_NAVIGATED':
+            if (s.followPresenter) {
+              s.setActiveView(msg.presenter.docId, msg.presenter.page);
+            }
+            break;
+          case 'LAYOUT_UPDATED':
+            s.setLayout(msg.layout);
+            break;
+          case 'QUESTION_ADDED':
+            s.addQuestion(msg.question);
+            break;
+          case 'QUESTION_REPLIED':
+            s.addReply(msg.reply);
+            break;
+          case 'QUESTION_SUPPORTED':
+            s.updateQuestionSupport(msg.questionId, msg.supporterCount);
+            break;
+          case 'QUESTION_RESOLVED':
+            s.updateQuestionResolution(msg.questionId, msg.status);
+            break;
+          case 'ERROR_PERMISSION_REVOKED':
+            s.setBannerNotice(msg.message);
+            break;
+          case 'LEFT_SNAPSHOT_READY':
+          case 'ROOM_ENDED':
+            closedByUser = true;
+            navigate(`/export/${roomId}`);
+            break;
+        }
+      };
+
+      ws.onclose = () => {
+        if (!closedByUser) {
+          useRoomStore.getState().setConnectionState('reconnecting');
+          reconnectTimer = window.setTimeout(connect, 1500);
+        }
+      };
+    };
+
+    connect();
+    return () => {
+      closedByUser = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      wsRef.current?.close();
+    };
+  }, [roomId, navigate]);
+
+  const handleUploadMaterial = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'pdf' | 'image') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const maxBytes = kind === 'pdf' ? ROOM_LIMITS.MAX_PDF_BYTES : ROOM_LIMITS.MAX_IMAGE_BYTES;
+    if (file.size > maxBytes) {
+      store.setBannerNotice(`File exceeds ${maxBytes / (1024 * 1024)} MB limit.`);
+      return;
+    }
+
+    const existingSlots = store.documents.filter((d) => d.kind === kind).length;
+    const slotIndex = Math.min(
+      existingSlots + 1,
+      kind === 'pdf' ? ROOM_LIMITS.MAX_PDF_SLOTS : ROOM_LIMITS.MAX_IMAGE_SLOTS
+    );
+
+    const uploadRes = await fetch(
+      `/api/rooms/${roomId}/media?kind=${kind}&filename=${encodeURIComponent(file.name)}`,
+      {
+        method: 'PUT',
+        credentials: 'include',
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
+        body: file,
+      }
+    );
+    if (!uploadRes.ok) return;
+    const { r2Key } = await uploadRes.json();
+
+    await fetch(`/api/rooms/${roomId}/documents`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kind,
+        slotIndex,
+        title: file.name,
+        r2Key,
+        pageCount: 1,
+      }),
+    });
+  };
+
+  const handleAskQuestion = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!questionBody.trim()) return;
+    sendWs({
+      type: 'QUESTION_ADD',
+      docId: activeDoc.id,
+      docVersion: activeDoc.version,
+      page: store.activePage,
+      anchorX: pendingPin?.x ?? null,
+      anchorY: pendingPin?.y ?? null,
+      videoTimestamp: null,
+      body: questionBody,
+      isAnonymous,
+    });
+    setQuestionBody('');
+    setPendingPin(null);
+    if (store.tool === 'ask_pin') store.setTool('pen');
+  };
+
+  const handleSaveNote = async (text: string) => {
+    setMyNoteText(text);
+    setNoteStatus('Saving...');
+    await savePrivateNote({
+      id: `${roomId}:${activeDoc.id}:${store.activePage}`,
+      roomId,
+      docId: activeDoc.id,
+      page: store.activePage,
+      text,
+      strokesJson: '[]',
+      updatedAt: Date.now(),
+    });
+    setNoteStatus('Saved on this device');
+  };
+
+  const waitingParticipants = store.participants.filter((p) => p.status === 'waiting');
+  const admittedParticipants = store.participants.filter((p) => p.status === 'admitted');
+  const filteredQuestions = store.questions.filter((q) => {
+    if (qaFilter === 'unanswered') return q.resolution_status !== 'understood';
+    if (qaFilter === 'mine') return q.isMine;
+    return true;
+  });
+
+  return (
+    <div className="flex h-screen flex-col bg-[#F8F7F4] text-[#18181B]">
+      {/* Slim Top Bar */}
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#E2DFD7] bg-white px-3 sm:px-4">
+        <div className="flex items-center gap-3">
+          <span className="font-display text-sm font-bold">StudyTogether</span>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
+              store.connectionState === 'saved'
+                ? 'bg-[#F0FDF4] text-[#15803D]'
+                : 'bg-[#FFFBEB] text-[#B45309]'
+            }`}
+          >
+            {store.connectionState === 'saved' ? 'Saved' : 'Reconnecting...'}
+          </span>
+          {waitingParticipants.length > 0 && isCreator && (
+            <button
+              onClick={() => setDrawerTab('participants')}
+              className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-semibold text-[#2563EB]"
+            >
+              {waitingParticipants.length} waiting
+            </button>
+          )}
+        </div>
+
+        {/* Document Switcher (Whiteboard + 3 PDFs + 5 Images) */}
+        <div className="hidden items-center gap-1.5 md:flex">
+          {store.documents.map((doc) => (
+            <button
+              key={doc.id}
+              onClick={() => {
+                store.setActiveView(doc.id, 1);
+                if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
+              }}
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                activeDoc.id === doc.id
+                  ? 'bg-[#18181B] text-white'
+                  : 'bg-[#F1EFEA] text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              {doc.kind === 'whiteboard'
+                ? 'Whiteboard'
+                : `${doc.kind.toUpperCase()} ${doc.slot_index}`}
+            </button>
+          ))}
+          {canEdit && (
+            <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+              <Upload className="mr-1 inline h-3 w-3" /> PDF
+              <input
+                type="file"
+                accept="application/pdf"
+                className="hidden"
+                onChange={(e) => handleUploadMaterial(e, 'pdf')}
+              />
+            </label>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
+            className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
+          >
+            <Users className="mr-1 inline h-3.5 w-3.5" />
+            {admittedParticipants.length}
+          </button>
+          <button
+            onClick={() => sendWs({ type: 'LEAVE_EARLY' })}
+            className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
+          >
+            <LogOut className="mr-1 inline h-3.5 w-3.5" /> Leave &amp; Download
+          </button>
+          {isCreator && (
+            <button
+              onClick={() => sendWs({ type: 'END_ROOM' })}
+              className="rounded-md bg-[#B91C1C] px-2.5 py-1 text-xs font-medium text-white hover:bg-red-800"
+            >
+              End class
+            </button>
+          )}
+        </div>
+      </header>
+
+      {store.bannerNotice && (
+        <div className="flex items-center justify-between bg-[#FFFBEB] px-4 py-1.5 text-xs text-[#B45309] border-b border-[#E2DFD7]">
+          <span>{store.bannerNotice}</span>
+          <button onClick={() => store.setBannerNotice(null)} className="font-semibold">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* Main Workspace + Collapsible Side Drawer */}
+      <div className="flex flex-1 overflow-hidden">
+        <main className="relative flex-1 overflow-auto p-3 sm:p-5">
+          {/* Compact Editing Toolbar (shown when user has Can Edit) */}
+          {canEdit && (
+            <div className="mb-3 inline-flex items-center gap-1 rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs">
+              {[
+                { id: 'pen', icon: PenTool, label: 'Pen' },
+                { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
+                { id: 'eraser', icon: Eraser, label: 'Eraser' },
+                { id: 'laser', icon: Sparkles, label: 'Laser' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => store.setTool(t.id as any)}
+                  title={t.label}
+                  className={`rounded-md p-2 text-xs ${
+                    store.tool === t.id ? 'bg-[#EFF6FF] text-[#2563EB]' : 'text-[#52525B]'
+                  }`}
+                >
+                  <t.icon className="h-4 w-4" />
+                </button>
+              ))}
+              <div className="mx-1 h-4 w-px bg-[#E2DFD7]" />
+              {['#18181B', '#2563EB', '#DC2626', '#16A34A'].map((c) => (
+                <button
+                  key={c}
+                  onClick={() => store.setColor(c)}
+                  className={`h-5 w-5 rounded-full border ${
+                    store.color === c ? 'ring-2 ring-[#2563EB] ring-offset-1' : 'border-[#E2DFD7]'
+                  }`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+              <button
+                onClick={() => sendWs({ type: 'OP_UNDO' })}
+                title="Undo my last action"
+                className="ml-1 rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
+              >
+                <Undo2 className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+
+          {/* Active Document Surface + Zero-Lag Annotation Layer */}
+          <div className="relative mx-auto min-h-[540px] max-w-4xl overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-xs">
+            {activeDoc.kind === 'pdf' && activeDoc.r2_key ? (
+              <PdfSurface
+                url={`/api/rooms/${roomId}/media/${encodeURIComponent(activeDoc.r2_key)}`}
+                pageNumber={store.activePage}
+              />
+            ) : (
+              <div className="h-[600px] w-full bg-white" />
+            )}
+
+            <div className="absolute inset-0">
+              <AnnotationCanvas
+                docId={activeDoc.id}
+                docVersion={activeDoc.version}
+                page={store.activePage}
+                canEdit={canEdit}
+                onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
+                onCursorMove={(x, y, isLaser) =>
+                  sendWs({
+                    type: 'CURSOR_MOVE',
+                    docId: activeDoc.id,
+                    page: store.activePage,
+                    x,
+                    y,
+                    isLaser,
+                  })
+                }
+                onAskPin={(x, y) => {
+                  setPendingPin({ x, y });
+                  setDrawerTab('qa');
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Persistent Student Freedom Pill Bar */}
+          <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 py-1.5 shadow-md">
+            <button
+              onClick={() => {
+                store.setTool('ask_pin');
+                setDrawerTab('qa');
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white"
+            >
+              <HelpCircle className="h-3.5 w-3.5" /> Ask
+            </button>
+            <button
+              onClick={() => setDrawerTab('notes')}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
+            >
+              <StickyNote className="h-3.5 w-3.5" /> My Notes
+            </button>
+            <button
+              onClick={() => store.setFollowPresenter(!store.followPresenter)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
+                store.followPresenter ? 'bg-[#EFF6FF] text-[#2563EB]' : 'hover:bg-[#F1EFEA]'
+              }`}
+            >
+              <Radio className="h-3.5 w-3.5" /> {store.followPresenter ? 'Following' : 'Free View'}
+            </button>
+            <button
+              onClick={() => navigate(`/export/${roomId}`)}
+              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
+            >
+              <Download className="h-3.5 w-3.5" /> Download
+            </button>
+          </div>
+        </main>
+
+        {/* Right Side Drawer: Q&A / Participants / My Notes */}
+        {drawerTab && (
+          <aside className="flex w-80 shrink-0 flex-col border-l border-[#E2DFD7] bg-white sm:w-96">
+            <div className="flex border-b border-[#E2DFD7] text-xs font-medium">
+              <button
+                onClick={() => setDrawerTab('qa')}
+                className={`flex-1 py-2.5 ${drawerTab === 'qa' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+              >
+                <MessageSquare className="mr-1 inline h-3.5 w-3.5" /> Q&amp;A ({store.questions.length})
+              </button>
+              <button
+                onClick={() => setDrawerTab('notes')}
+                className={`flex-1 py-2.5 ${drawerTab === 'notes' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+              >
+                <FileText className="mr-1 inline h-3.5 w-3.5" /> My Notes
+              </button>
+              <button
+                onClick={() => setDrawerTab('participants')}
+                className={`flex-1 py-2.5 ${drawerTab === 'participants' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+              >
+                <Users className="mr-1 inline h-3.5 w-3.5" /> People
+              </button>
+            </div>
+
+            {drawerTab === 'qa' && (
+              <div className="flex flex-1 flex-col overflow-hidden p-3">
+                <div className="mb-2 flex gap-1 text-[11px] font-medium">
+                  {(['unanswered', 'supported', 'mine'] as const).map((f) => (
+                    <button
+                      key={f}
+                      onClick={() => setQaFilter(f)}
+                      className={`rounded px-2 py-1 ${qaFilter === f ? 'bg-[#18181B] text-white' : 'bg-[#F1EFEA] text-[#52525B]'}`}
+                    >
+                      {f === 'unanswered' ? 'Needs help' : f === 'supported' ? 'All' : 'My questions'}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
+                  {filteredQuestions.map((q) => {
+                    const qReplies = store.replies.filter((r) => r.question_id === q.id);
+                    return (
+                      <div key={q.id} className="rounded-lg border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-xs">
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">
+                            {q.is_anonymous ? 'Anonymous' : q.author_display}
+                          </span>
+                          <span className="text-[#52525B]">Page {q.page}</span>
+                        </div>
+                        <p className="mt-1.5 text-sm text-[#18181B]">{q.body}</p>
+
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <button
+                            onClick={() => sendWs({ type: 'QUESTION_SUPPORT', questionId: q.id })}
+                            className="inline-flex items-center gap-1 rounded bg-white px-2 py-0.5 border border-[#E2DFD7]"
+                          >
+                            <ThumbsUp className="h-3 w-3" /> {q.supporter_count}
+                          </button>
+                          <button
+                            onClick={() => setReplyTarget(replyTarget === q.id ? null : q.id)}
+                            className="text-[#2563EB] font-medium"
+                          >
+                            Reply
+                          </button>
+                          {q.isMine && q.resolution_status !== 'understood' && (
+                            <button
+                              onClick={() =>
+                                sendWs({
+                                  type: 'QUESTION_RESOLVE',
+                                  questionId: q.id,
+                                  status: 'understood',
+                                })
+                              }
+                              className="ml-auto inline-flex items-center gap-1 rounded bg-[#F0FDF4] px-2 py-0.5 font-medium text-[#15803D]"
+                            >
+                              <CheckCircle2 className="h-3 w-3" /> I understand now
+                            </button>
+                          )}
+                        </div>
+
+                        {qReplies.length > 0 && (
+                          <div className="mt-2 space-y-1 border-t border-[#E2DFD7] pt-2">
+                            {qReplies.map((r) => (
+                              <p key={r.id} className="text-[#52525B]">
+                                <strong className="text-[#18181B]">{r.author_display}:</strong> {r.body}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+
+                        {replyTarget === q.id && (
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!replyBody.trim()) return;
+                              sendWs({
+                                type: 'QUESTION_REPLY',
+                                questionId: q.id,
+                                body: replyBody,
+                                isAnonymous: false,
+                              });
+                              setReplyBody('');
+                              setReplyTarget(null);
+                            }}
+                            className="mt-2 flex gap-1"
+                          >
+                            <input
+                              value={replyBody}
+                              onChange={(e) => setReplyBody(e.target.value)}
+                              placeholder="Write a reply..."
+                              className="flex-1 rounded border border-[#E2DFD7] bg-white px-2 py-1 text-xs"
+                            />
+                            <button className="rounded bg-[#2563EB] px-2.5 py-1 text-white">Send</button>
+                          </form>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <form onSubmit={handleAskQuestion} className="mt-3 border-t border-[#E2DFD7] pt-3 space-y-2">
+                  {pendingPin && (
+                    <p className="text-[11px] text-[#2563EB]">
+                      Pinned to diagram location ({Math.round(pendingPin.x * 100)}%, {Math.round(pendingPin.y * 100)}%)
+                    </p>
+                  )}
+                  <textarea
+                    rows={2}
+                    value={questionBody}
+                    onChange={(e) => setQuestionBody(e.target.value)}
+                    placeholder="Ask anything immediately..."
+                    className="w-full rounded-md border border-[#E2DFD7] p-2 text-xs"
+                  />
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-1.5 text-xs text-[#52525B]">
+                      <input
+                        type="checkbox"
+                        checked={isAnonymous}
+                        onChange={(e) => setIsAnonymous(e.target.checked)}
+                      />
+                      Ask anonymously
+                    </label>
+                    <button
+                      type="submit"
+                      className="rounded-md bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      Post question
+                    </button>
+                  </div>
+                </form>
+              </div>
+            )}
+
+            {drawerTab === 'notes' && (
+              <div className="flex flex-1 flex-col p-3">
+                <div className="flex items-center justify-between text-xs text-[#52525B] mb-2">
+                  <span>Private to you ({activeDoc.title})</span>
+                  <span>{noteStatus}</span>
+                </div>
+                <textarea
+                  value={myNoteText}
+                  onChange={(e) => handleSaveNote(e.target.value)}
+                  placeholder="Write your own private notes for this page. Never shared unless you attach them to a question."
+                  className="flex-1 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-sm"
+                />
+              </div>
+            )}
+
+            {drawerTab === 'participants' && (
+              <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+                {isCreator && waitingParticipants.length > 0 && (
+                  <div className="space-y-2 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] p-2.5">
+                    <p className="font-semibold text-[#2563EB]">Waiting Room</p>
+                    {waitingParticipants.map((p) => (
+                      <div key={p.id} className="flex items-center justify-between">
+                        <span className="font-medium">{p.display_name}</span>
+                        <div className="flex gap-1">
+                          <button
+                            onClick={() => sendWs({ type: 'ADMIT_PARTICIPANT', participantId: p.id })}
+                            className="rounded bg-[#15803D] px-2 py-0.5 text-white"
+                          >
+                            Admit
+                          </button>
+                          <button
+                            onClick={() => sendWs({ type: 'DECLINE_PARTICIPANT', participantId: p.id })}
+                            className="rounded bg-white px-2 py-0.5 border border-[#E2DFD7]"
+                          >
+                            Decline
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  <p className="font-semibold text-[#52525B]">In Classroom</p>
+                  {admittedParticipants.map((p) => (
+                    <div
+                      key={p.id}
+                      className="flex items-center justify-between rounded-md border border-[#E2DFD7] p-2.5"
+                    >
+                      <div>
+                        <span className="font-medium">{p.display_name}</span>
+                        <span className="ml-1.5 text-[10px] uppercase text-[#52525B]">{p.role}</span>
+                      </div>
+                      {isCreator && p.role !== 'creator' && (
+                        <label className="flex items-center gap-1.5">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(p.can_edit)}
+                            onChange={(e) =>
+                              sendWs({
+                                type: 'TOGGLE_EDIT',
+                                participantId: p.id,
+                                canEdit: e.target.checked,
+                              })
+                            }
+                          />
+                          Can edit
+                        </label>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+    </div>
+  );
+}

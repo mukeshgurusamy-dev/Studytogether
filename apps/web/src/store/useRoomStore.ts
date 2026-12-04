@@ -1,0 +1,233 @@
+import { create } from 'zustand';
+import type { DocumentKind, PanelConfig, ResolutionStatus } from '@studytogether/shared';
+
+export type DrawingTool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'arrow' | 'rect' | 'laser' | 'ask_pin';
+
+export interface RoomParticipant {
+  id: string;
+  display_name: string;
+  role: 'creator' | 'editor' | 'viewer';
+  status: 'waiting' | 'admitted' | 'declined' | 'removed' | 'left';
+  can_edit: number | boolean;
+}
+
+export interface RoomDocument {
+  id: string;
+  kind: DocumentKind;
+  slot_index: number;
+  version: number;
+  title: string;
+  r2_key: string | null;
+  page_count: number;
+  is_active: number | boolean;
+}
+
+export interface RoomOperation {
+  seq: number;
+  opId: string;
+  authorId: string;
+  docId: string;
+  docVersion: number;
+  page: number;
+  kind: string;
+  payload: unknown;
+}
+
+export interface RoomQuestion {
+  id: string;
+  seq: number;
+  author_id?: string;
+  author_display: string;
+  is_anonymous: number | boolean;
+  isMine?: boolean;
+  doc_id: string;
+  doc_version: number;
+  page: number;
+  anchor_x: number | null;
+  anchor_y: number | null;
+  video_timestamp: number | null;
+  body: string;
+  attachment_r2_key: string | null;
+  resolution_status: ResolutionStatus;
+  supporter_count: number;
+  created_at: number;
+}
+
+export interface RoomReply {
+  id: string;
+  question_id: string;
+  seq: number;
+  author_id?: string;
+  author_display: string;
+  is_anonymous: number | boolean;
+  body: string;
+  attachment_r2_key: string | null;
+  created_at: number;
+}
+
+interface RoomStoreState {
+  tool: DrawingTool;
+  color: string;
+  strokeSize: number;
+  connectionState: 'connecting' | 'saved' | 'saving' | 'reconnecting' | 'ended';
+  followPresenter: boolean;
+  activeDocId: string;
+  activePage: number;
+  panelCount: number;
+  panels: PanelConfig[];
+  me: RoomParticipant | null;
+  participants: RoomParticipant[];
+  documents: RoomDocument[];
+  operations: RoomOperation[];
+  questions: RoomQuestion[];
+  replies: RoomReply[];
+  bannerNotice: string | null;
+
+  setTool: (tool: DrawingTool) => void;
+  setColor: (color: string) => void;
+  setStrokeSize: (size: number) => void;
+  setConnectionState: (s: RoomStoreState['connectionState']) => void;
+  setFollowPresenter: (follow: boolean) => void;
+  setActiveView: (docId: string, page: number) => void;
+  setBannerNotice: (msg: string | null) => void;
+  hydrateRoomState: (state: any) => void;
+  addOperation: (op: RoomOperation) => void;
+  markOpUndone: (opId: string) => void;
+  updatePermission: (participantId: string, canEdit: boolean) => void;
+  setParticipants: (participants: RoomParticipant[]) => void;
+  addWaitingParticipant: (p: { id: string; displayName: string }) => void;
+  addDocument: (doc: RoomDocument) => void;
+  setLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
+  addQuestion: (q: RoomQuestion) => void;
+  addReply: (r: RoomReply) => void;
+  updateQuestionSupport: (questionId: string, count: number) => void;
+  updateQuestionResolution: (questionId: string, status: ResolutionStatus) => void;
+}
+
+export const useRoomStore = create<RoomStoreState>((set) => ({
+  tool: 'pen',
+  color: '#18181B',
+  strokeSize: 4,
+  connectionState: 'connecting',
+  followPresenter: true,
+  activeDocId: 'wb-default',
+  activePage: 1,
+  panelCount: 1,
+  panels: [{ panelId: 'p1', docId: 'wb-default', page: 1, videoTime: 0, isPlaying: false }],
+  me: null,
+  participants: [],
+  documents: [],
+  operations: [],
+  questions: [],
+  replies: [],
+  bannerNotice: null,
+
+  setTool: (tool) => set({ tool }),
+  setColor: (color) => set({ color }),
+  setStrokeSize: (strokeSize) => set({ strokeSize }),
+  setConnectionState: (connectionState) => set({ connectionState }),
+  setFollowPresenter: (followPresenter) => set({ followPresenter }),
+  setActiveView: (activeDocId, activePage) => set({ activeDocId, activePage }),
+  setBannerNotice: (bannerNotice) => set({ bannerNotice }),
+
+  hydrateRoomState: (s) =>
+    set({
+      me: s.me,
+      participants: s.participants ?? [],
+      documents: s.documents ?? [],
+      panelCount: s.layout?.panelCount ?? 1,
+      panels: s.layout?.panels ?? [],
+      activeDocId: s.presenter?.docId ?? s.documents?.[0]?.id ?? 'wb-default',
+      activePage: s.presenter?.page ?? 1,
+      operations: (s.operations ?? []).map((o: any) => ({
+        seq: o.seq,
+        opId: o.op_id,
+        authorId: o.author_id,
+        docId: o.doc_id,
+        docVersion: o.doc_version,
+        page: o.page,
+        kind: o.kind,
+        payload: typeof o.payload_json === 'string' ? JSON.parse(o.payload_json) : o.payload,
+      })),
+      questions: s.questions ?? [],
+      replies: s.replies ?? [],
+      connectionState: s.status === 'ended' ? 'ended' : 'saved',
+    }),
+
+  addOperation: (op) =>
+    set((state) => {
+      if (state.operations.some((o) => o.opId === op.opId)) return state;
+      return { operations: [...state.operations, op], connectionState: 'saved' };
+    }),
+
+  markOpUndone: (opId) =>
+    set((state) => ({
+      operations: state.operations.filter((o) => o.opId !== opId),
+    })),
+
+  updatePermission: (participantId, canEdit) =>
+    set((state) => {
+      const updated = state.participants.map((p) =>
+        p.id === participantId
+          ? { ...p, can_edit: canEdit ? 1 : 0, role: (canEdit ? 'editor' : 'viewer') as 'editor' | 'viewer' }
+          : p
+      );
+      const isMe = state.me?.id === participantId;
+      return {
+        participants: updated,
+        me: isMe && state.me ? { ...state.me, can_edit: canEdit ? 1 : 0 } : state.me,
+        bannerNotice: isMe
+          ? canEdit
+            ? 'Editing was enabled for you.'
+            : 'Editing was turned off. You can still ask questions and use My Notes.'
+          : state.bannerNotice,
+      };
+    }),
+
+  setParticipants: (participants) => set({ participants }),
+
+  addWaitingParticipant: (p) =>
+    set((state) => {
+      if (state.participants.some((x) => x.id === p.id)) return state;
+      return {
+        participants: [
+          ...state.participants,
+          { id: p.id, display_name: p.displayName, role: 'viewer', status: 'waiting', can_edit: 0 },
+        ],
+      };
+    }),
+
+  addDocument: (doc) =>
+    set((state) => ({
+      documents: [
+        ...state.documents.filter((d) => !(d.kind === doc.kind && d.slot_index === doc.slot_index)),
+        doc,
+      ],
+    })),
+
+  setLayout: (layout) => set({ panelCount: layout.panelCount, panels: layout.panels }),
+
+  addQuestion: (q) =>
+    set((state) => ({
+      questions: state.questions.some((x) => x.id === q.id) ? state.questions : [...state.questions, q],
+    })),
+
+  addReply: (r) =>
+    set((state) => ({
+      replies: state.replies.some((x) => x.id === r.id) ? state.replies : [...state.replies, r],
+    })),
+
+  updateQuestionSupport: (questionId, count) =>
+    set((state) => ({
+      questions: state.questions.map((q) =>
+        q.id === questionId ? { ...q, supporter_count: count } : q
+      ),
+    })),
+
+  updateQuestionResolution: (questionId, status) =>
+    set((state) => ({
+      questions: state.questions.map((q) =>
+        q.id === questionId ? { ...q, resolution_status: status } : q
+      ),
+    })),
+}));

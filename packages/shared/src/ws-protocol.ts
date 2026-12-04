@@ -1,0 +1,94 @@
+import { z } from 'zod';
+import {
+  OperationKindSchema,
+  PanelConfigSchema,
+  ResolutionStatusSchema,
+} from './schemas.js';
+
+export const ClientWsMessageSchema = z.discriminatedUnion('type', [
+  z.object({
+    type: z.literal('ADMIT_PARTICIPANT'),
+    participantId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('DECLINE_PARTICIPANT'),
+    participantId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('TOGGLE_EDIT'),
+    participantId: z.string().min(1),
+    canEdit: z.boolean(),
+  }),
+  z.object({
+    type: z.literal('REMOVE_PARTICIPANT'),
+    participantId: z.string().min(1),
+    reason: z.string().trim().min(2).max(240),
+  }),
+  z.object({
+    type: z.literal('OP_COMMIT'),
+    opId: z.string().uuid(),
+    docId: z.string().min(1),
+    docVersion: z.number().int().min(1),
+    page: z.number().int().min(1),
+    kind: OperationKindSchema,
+    payload: z.unknown(),
+  }),
+  z.object({
+    type: z.literal('OP_UNDO'),
+  }),
+  z.object({
+    type: z.literal('CURSOR_MOVE'),
+    docId: z.string().min(1),
+    page: z.number().int().min(1),
+    x: z.number().min(0).max(1),
+    y: z.number().min(0).max(1),
+    isLaser: z.boolean().default(false),
+  }),
+  z.object({
+    type: z.literal('LAYOUT_UPDATE'),
+    panelCount: z.number().int().min(1).max(4),
+    panels: z.array(PanelConfigSchema).min(1).max(4),
+  }),
+  z.object({
+    type: z.literal('PRESENTER_NAVIGATE'),
+    docId: z.string().min(1),
+    page: z.number().int().min(1),
+  }),
+  z.object({
+    type: z.literal('QUESTION_ADD'),
+    clientTempId: z.string().optional(),
+    docId: z.string().min(1),
+    docVersion: z.number().int().min(1),
+    page: z.number().int().min(1),
+    anchorX: z.number().min(0).max(1).nullable(),
+    anchorY: z.number().min(0).max(1).nullable(),
+    videoTimestamp: z.number().min(0).nullable(),
+    body: z.string().trim().min(1).max(2000),
+    isAnonymous: z.boolean().default(false),
+    attachmentR2Key: z.string().max(300).nullable().default(null),
+  }),
+  z.object({
+    type: z.literal('QUESTION_REPLY'),
+    questionId: z.string().min(1),
+    body: z.string().trim().min(1).max(2000),
+    isAnonymous: z.boolean().default(false),
+    attachmentR2Key: z.string().max(300).nullable().default(null),
+  }),
+  z.object({
+    type: z.literal('QUESTION_SUPPORT'),
+    questionId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('QUESTION_RESOLVE'),
+    questionId: z.string().min(1),
+    status: ResolutionStatusSchema,
+  }),
+  z.object({
+    type: z.literal('LEAVE_EARLY'),
+  }),
+  z.object({
+    type: z.literal('END_ROOM'),
+  }),
+]);
+
+export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

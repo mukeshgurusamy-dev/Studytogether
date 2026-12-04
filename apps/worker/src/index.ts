@@ -1,0 +1,357 @@
+import { Hono } from 'hono';
+import { cors } from 'hono/cors';
+import { zValidator } from '@hono/zod-validator';
+import { getCookie, setCookie } from 'hono/cookie';
+import { drizzle } from 'drizzle-orm/d1';
+import { eq } from 'drizzle-orm';
+import {
+  CreatorLoginSchema,
+  CreatorRegisterSchema,
+  CreateRoomSchema,
+  JoinRoomRequestSchema,
+  RegisterDocumentSchema,
+  ROOM_LIMITS,
+} from '@studytogether/shared';
+import { creators, rooms } from './db/d1-schema.js';
+import { RoomDO } from './durable/RoomDO.js';
+import type { Env } from './env.js';
+import {
+  generateRoomPasscode,
+  hashSecret,
+  signJwt,
+  verifyJwt,
+  verifySecret,
+  type CreatorJwtPayload,
+  type ParticipantJwtPayload,
+} from './lib/crypto.js';
+
+export { RoomDO };
+
+const app = new Hono<{ Bindings: Env }>();
+
+function getJwtSecret(env: Env): string {
+  return env.JWT_SECRET ?? 'dev-only-change-in-production-studytogether';
+}
+
+app.use(
+  '/api/*',
+  cors({
+    origin: (origin, c) => origin || c.env.APP_ORIGIN,
+    credentials: true,
+  })
+);
+
+// Simple in-memory per-isolate rate limiter for 6-char passcode attempts
+const joinAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkJoinRateLimit(key: string): boolean {
+  const now = Date.now();
+  const entry = joinAttempts.get(key);
+  if (!entry || entry.resetAt < now) {
+    joinAttempts.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 8) return false;
+  entry.count += 1;
+  return true;
+}
+
+const routes = app
+  .get('/api/health', (c) => c.json({ ok: true, service: 'studytogether-worker' }))
+
+  // --- Creator Auth ---
+  .post('/api/auth/register', zValidator('json', CreatorRegisterSchema), async (c) => {
+    const { email, displayName, password } = c.req.valid('json');
+    const db = drizzle(c.env.DB);
+    const existing = await db.select().from(creators).where(eq(creators.email, email.toLowerCase()));
+    if (existing.length > 0) {
+      return c.json({ error: 'Email already registered' }, 409);
+    }
+
+    const id = crypto.randomUUID();
+    const { hash, salt } = await hashSecret(password);
+    await db.insert(creators).values({
+      id,
+      email: email.toLowerCase(),
+      displayName,
+      passwordHash: hash,
+      passwordSalt: salt,
+      createdAt: Date.now(),
+    });
+
+    const token = await signJwt(
+      { sub: id, email: email.toLowerCase(), displayName, kind: 'creator' },
+      getJwtSecret(c.env)
+    );
+    setCookie(c, 'st_creator', token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 7,
+    });
+    return c.json({ creator: { id, email: email.toLowerCase(), displayName } }, 201);
+  })
+
+  .post('/api/auth/login', zValidator('json', CreatorLoginSchema), async (c) => {
+    const { email, password } = c.req.valid('json');
+    const db = drizzle(c.env.DB);
+    const rows = await db.select().from(creators).where(eq(creators.email, email.toLowerCase()));
+    if (rows.length === 0) {
+      return c.json({ error: 'Invalid credentials' }, 401);
+    }
+    const creator = rows[0];
+    const valid = await verifySecret(password, creator.passwordHash, creator.passwordSalt);
+    if (!valid) {
+      return c.json({ error: 'Invalid credentials' }, 401);
+    }
+
+    const token = await signJwt(
+      {
+        sub: creator.id,
+        email: creator.email,
+        displayName: creator.displayName,
+        kind: 'creator',
+      },
+      getJwtSecret(c.env)
+    );
+    setCookie(c, 'st_creator', token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 7,
+    });
+    return c.json({
+      creator: { id: creator.id, email: creator.email, displayName: creator.displayName },
+    });
+  })
+
+  .get('/api/auth/me', async (c) => {
+    const token = getCookie(c, 'st_creator');
+    if (!token) return c.json({ creator: null });
+    try {
+      const payload = await verifyJwt<CreatorJwtPayload>(token, getJwtSecret(c.env));
+      return c.json({
+        creator: { id: payload.sub, email: payload.email, displayName: payload.displayName },
+      });
+    } catch {
+      return c.json({ creator: null });
+    }
+  })
+
+  // --- Rooms ---
+  .post('/api/rooms', zValidator('json', CreateRoomSchema), async (c) => {
+    const token = getCookie(c, 'st_creator');
+    if (!token) return c.json({ error: 'Creator sign-in required' }, 401);
+
+    let creator: CreatorJwtPayload;
+    try {
+      creator = await verifyJwt<CreatorJwtPayload>(token, getJwtSecret(c.env));
+    } catch {
+      return c.json({ error: 'Invalid session' }, 401);
+    }
+
+    const { title, defaultCanEdit } = c.req.valid('json');
+    const roomId = crypto.randomUUID().slice(0, 10);
+    const passcode = generateRoomPasscode();
+    const { hash, salt } = await hashSecret(passcode);
+    const now = Date.now();
+    const retentionExpiresAt = now + ROOM_LIMITS.RETENTION_DAYS * 86_400_000;
+
+    const db = drizzle(c.env.DB);
+    await db.insert(rooms).values({
+      id: roomId,
+      title,
+      creatorId: creator.sub,
+      creatorName: creator.displayName,
+      passcodeHash: hash,
+      passcodeSalt: salt,
+      defaultCanEdit,
+      status: 'active',
+      retentionExpiresAt,
+      createdAt: now,
+    });
+
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    await stub.initRoom({
+      roomId,
+      title,
+      creatorId: creator.sub,
+      creatorName: creator.displayName,
+      defaultCanEdit,
+    });
+
+    const participantToken = await signJwt(
+      {
+        sub: creator.sub,
+        roomId,
+        displayName: creator.displayName,
+        role: 'creator',
+        kind: 'participant',
+      },
+      getJwtSecret(c.env)
+    );
+    setCookie(c, `st_room_${roomId}`, participantToken, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 7,
+    });
+
+    return c.json({ roomId, title, passcode, retentionExpiresAt }, 201);
+  })
+
+  .get('/api/rooms/:roomId', async (c) => {
+    const roomId = c.req.param('roomId');
+    const db = drizzle(c.env.DB);
+    const rows = await db.select().from(rooms).where(eq(rooms.id, roomId));
+    if (rows.length === 0) return c.json({ error: 'Room not found' }, 404);
+    const r = rows[0];
+    return c.json({
+      id: r.id,
+      title: r.title,
+      creatorName: r.creatorName,
+      status: r.status,
+      retentionExpiresAt: r.retentionExpiresAt,
+    });
+  })
+
+  .post('/api/rooms/:roomId/join', zValidator('json', JoinRoomRequestSchema), async (c) => {
+    const roomId = c.req.param('roomId');
+    const ip = c.req.header('CF-Connecting-IP') ?? 'local';
+    if (!checkJoinRateLimit(`${ip}:${roomId}`)) {
+      return c.json({ error: 'Too many passcode attempts. Wait 1 minute.' }, 429);
+    }
+
+    const db = drizzle(c.env.DB);
+    const rows = await db.select().from(rooms).where(eq(rooms.id, roomId));
+    if (rows.length === 0) return c.json({ error: 'Room not found' }, 404);
+    const room = rows[0];
+
+    const { displayName, passcode } = c.req.valid('json');
+    const valid = await verifySecret(passcode, room.passcodeHash, room.passcodeSalt);
+    if (!valid) {
+      return c.json({ error: 'Incorrect 6-character password' }, 401);
+    }
+
+    const participantId = crypto.randomUUID();
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const result = await stub.requestJoin({ participantId, displayName });
+    if (!result.ok) {
+      return c.json({ error: result.error }, 403);
+    }
+
+    const token = await signJwt(
+      {
+        sub: participantId,
+        roomId,
+        displayName,
+        role: result.canEdit ? 'editor' : 'viewer',
+        kind: 'participant',
+      },
+      getJwtSecret(c.env)
+    );
+    setCookie(c, `st_room_${roomId}`, token, {
+      httpOnly: true,
+      sameSite: 'Lax',
+      path: '/',
+      maxAge: 60 * 60 * 24 * 7,
+    });
+
+    return c.json({ participantId, status: result.status });
+  })
+
+  // --- Direct R2 Media Upload & Download (Authorized) ---
+  .put('/api/rooms/:roomId/media', async (c) => {
+    const roomId = c.req.param('roomId');
+    const token = getCookie(c, `st_room_${roomId}`);
+    if (!token) return c.json({ error: 'Unauthorized' }, 401);
+
+    const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    if (participant.roomId !== roomId) return c.json({ error: 'Forbidden' }, 403);
+
+    const kind = c.req.query('kind') ?? 'pdf';
+    const filename = c.req.query('filename') ?? 'file';
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+    const r2Key = `rooms/${roomId}/${kind}/${crypto.randomUUID()}-${safeName}`;
+
+    await c.env.MEDIA_BUCKET.put(r2Key, c.req.raw.body, {
+      httpMetadata: { contentType: c.req.header('Content-Type') ?? 'application/octet-stream' },
+    });
+
+    return c.json({ r2Key }, 201);
+  })
+
+  .post(
+    '/api/rooms/:roomId/documents',
+    zValidator('json', RegisterDocumentSchema),
+    async (c) => {
+      const roomId = c.req.param('roomId');
+      const token = getCookie(c, `st_room_${roomId}`);
+      if (!token) return c.json({ error: 'Unauthorized' }, 401);
+
+      const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+      const body = c.req.valid('json');
+      const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+      const res = await stub.registerDocument({
+        participantId: participant.sub,
+        ...body,
+      });
+      if (!res.ok) return c.json({ error: res.error }, 403);
+      return c.json(res, 201);
+    }
+  )
+
+  .get('/api/rooms/:roomId/media/:key{.+}', async (c) => {
+    const roomId = c.req.param('roomId');
+    const token = getCookie(c, `st_room_${roomId}`);
+    if (!token) return c.json({ error: 'Unauthorized' }, 401);
+
+    const key = c.req.param('key');
+    if (!key.startsWith(`rooms/${roomId}/`)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const obj = await c.env.MEDIA_BUCKET.get(key);
+    if (!obj) return c.json({ error: 'Not found' }, 404);
+
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    headers.set('Cache-Control', 'private, max-age=3600');
+    return new Response(obj.body, { headers });
+  })
+
+  .get('/api/rooms/:roomId/export', async (c) => {
+    const roomId = c.req.param('roomId');
+    const token = getCookie(c, `st_room_${roomId}`);
+    if (!token) return c.json({ error: 'Unauthorized' }, 401);
+
+    const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const snapshot = await stub.getExportSnapshot(participant.sub);
+    if (!snapshot) return c.json({ error: 'Export unavailable' }, 403);
+    return c.json(snapshot);
+  })
+
+  // --- WebSocket Upgrade ---
+  .get('/ws/rooms/:roomId', async (c) => {
+    const roomId = c.req.param('roomId');
+    const token = getCookie(c, `st_room_${roomId}`);
+    if (!token) return c.text('Unauthorized', 401);
+
+    let participant: ParticipantJwtPayload;
+    try {
+      participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    } catch {
+      return c.text('Unauthorized', 401);
+    }
+    if (participant.roomId !== roomId) return c.text('Forbidden', 403);
+
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const wsUrl = new URL(c.req.url);
+    wsUrl.searchParams.set('participantId', participant.sub);
+    wsUrl.searchParams.set('displayName', participant.displayName);
+    return stub.fetch(new Request(wsUrl.toString(), c.req.raw));
+  });
+
+export type AppType = typeof routes;
+export default app;
