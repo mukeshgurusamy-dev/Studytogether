@@ -14,6 +14,7 @@ interface WsAttachment {
 
 export class RoomDO extends DurableObject<Env> {
   private sql: SqlStorage;
+  private slowDownSet = new Set<string>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -823,6 +824,17 @@ export class RoomDO extends DurableObject<Env> {
         if (sender.role !== 'creator') return;
         this.setMeta('status', 'ended');
         this.broadcastAdmitted({ type: 'ROOM_ENDED' });
+        break;
+      }
+      case 'SLOW_DOWN': {
+        this.slowDownSet.add(sender.id);
+        this.broadcastAdmitted({ type: 'SLOW_DOWN_COUNT', count: this.slowDownSet.size });
+        break;
+      }
+      case 'SLOW_DOWN_CLEAR': {
+        if (sender.role !== 'creator') return;
+        this.slowDownSet.clear();
+        this.broadcastAdmitted({ type: 'SLOW_DOWN_COUNT', count: 0 });
         break;
       }
     }

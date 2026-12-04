@@ -105,6 +105,12 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('END_ROOM'),
   }),
+  z.object({
+    type: z.literal('SLOW_DOWN'),
+  }),
+  z.object({
+    type: z.literal('SLOW_DOWN_CLEAR'),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

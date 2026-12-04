@@ -51,6 +51,7 @@ export default function RoomPage() {
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
   const [isScreenShareActive, setIsScreenShareActive] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [slowDownCount, setSlowDownCount] = useState(0);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const recorderRef = useRef<SessionRecorder | null>(null);
 
@@ -158,6 +159,9 @@ export default function RoomPage() {
             break;
           case 'ERROR_PERMISSION_REVOKED':
             s.setBannerNotice(msg.message);
+            break;
+          case 'SLOW_DOWN_COUNT':
+            setSlowDownCount(msg.count);
             break;
           case 'LEFT_SNAPSHOT_READY':
           case 'ROOM_ENDED':
@@ -433,6 +437,19 @@ export default function RoomPage() {
               {waitingParticipants.length} waiting
             </button>
           )}
+          {slowDownCount > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-xs font-medium text-[#B45309]">
+              {slowDownCount} {slowDownCount === 1 ? 'person needs' : 'people need'} more time
+              {isCreator && (
+                <button
+                  onClick={() => sendWs({ type: 'SLOW_DOWN_CLEAR' })}
+                  className="underline"
+                >
+                  Ack
+                </button>
+              )}
+            </span>
+          )}
         </div>
 
         {/* Document Switcher (Whiteboard + 3 PDFs + 5 Images) */}
@@ -684,6 +701,13 @@ export default function RoomPage() {
               }`}
             >
               <Radio className="h-3.5 w-3.5" /> {store.followPresenter ? 'Following' : 'Free View'}
+            </button>
+            <button
+              onClick={() => sendWs({ type: 'SLOW_DOWN' })}
+              title="Signal anonymously to slow down"
+              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium text-[#B45309] hover:bg-[#FFFBEB]"
+            >
+              Slow down
             </button>
             <button
               onClick={() => navigate(`/export/${roomId}`)}
