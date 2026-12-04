@@ -1,10 +1,12 @@
+import { lazy, Suspense } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { useDeferredSwUpdate } from './lib/pwa';
-import ExportPage from './pages/ExportPage';
-import HomePage from './pages/HomePage';
-import HubPage from './pages/HubPage';
-import JoinRoomPage from './pages/JoinRoomPage';
-import RoomPage from './pages/RoomPage';
+
+const HomePage = lazy(() => import('./pages/HomePage'));
+const HubPage = lazy(() => import('./pages/HubPage'));
+const JoinRoomPage = lazy(() => import('./pages/JoinRoomPage'));
+const RoomPage = lazy(() => import('./pages/RoomPage'));
+const ExportPage = lazy(() => import('./pages/ExportPage'));
 
 export default function App() {
   const { needRefresh, applyUpdate } = useDeferredSwUpdate();
@@ -22,13 +24,21 @@ export default function App() {
           </button>
         </div>
       )}
-      <Routes>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/hub" element={<HubPage />} />
-        <Route path="/join/:roomId" element={<JoinRoomPage />} />
-        <Route path="/room/:roomId" element={<RoomPage />} />
-        <Route path="/export/:roomId" element={<ExportPage />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <div className="flex min-h-screen items-center justify-center bg-[#F8F7F4] text-sm text-[#52525B]">
+            Loading StudyTogether...
+          </div>
+        }
+      >
+        <Routes>
+          <Route path="/" element={<HomePage />} />
+          <Route path="/hub" element={<HubPage />} />
+          <Route path="/join/:roomId" element={<JoinRoomPage />} />
+          <Route path="/room/:roomId" element={<RoomPage />} />
+          <Route path="/export/:roomId" element={<ExportPage />} />
+        </Routes>
+      </Suspense>
     </BrowserRouter>
   );
 }
