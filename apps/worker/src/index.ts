@@ -43,6 +43,7 @@ app.use(
 
 app.use('*', async (c, next) => {
   await next();
+  if (c.res.status === 101) return;
   c.res.headers.set('X-Content-Type-Options', 'nosniff');
   c.res.headers.set('X-Frame-Options', 'DENY');
   c.res.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');

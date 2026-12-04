@@ -874,7 +874,12 @@ export class RoomDO extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
-    ws.close(code, reason);
+    try {
+      const safeCode = code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
+      ws.close(safeCode, reason);
+    } catch {
+      // Socket already closed
+    }
   }
 
   private sendToParticipant(participantId: string, payload: unknown) {
