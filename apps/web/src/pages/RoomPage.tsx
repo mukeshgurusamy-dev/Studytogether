@@ -59,6 +59,8 @@ export default function RoomPage() {
   const [slowDownCount, setSlowDownCount] = useState(0);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const recorderRef = useRef<SessionRecorder | null>(null);
+  const lastSeenSeqRef = useRef<number>(0);
+  const wasDisconnectedRef = useRef<boolean>(false);
 
   const isCreator = store.me?.role === 'creator';
   const canEdit = Boolean(store.me?.can_edit);
@@ -105,9 +107,24 @@ export default function RoomPage() {
         const msg = JSON.parse(ev.data);
         const s = useRoomStore.getState();
         switch (msg.type) {
-          case 'ROOM_STATE':
+          case 'ROOM_STATE': {
+            if (wasDisconnectedRef.current) {
+              const prevSeq = lastSeenSeqRef.current;
+              const newOps = (msg.state.operations ?? []).filter((o: any) => o.seq > prevSeq).length;
+              const newQs = (msg.state.questions ?? []).filter((q: any) => q.seq > prevSeq).length;
+              if (newOps > 0 || newQs > 0) {
+                s.setBannerNotice(
+                  `What you missed while offline: ${newOps} new annotation(s) and ${newQs} new question(s).`
+                );
+              }
+              wasDisconnectedRef.current = false;
+            }
             s.hydrateRoomState(msg.state);
+            const maxOp = (msg.state.operations ?? []).reduce((m: number, o: any) => Math.max(m, o.seq), 0);
+            const maxQ = (msg.state.questions ?? []).reduce((m: number, q: any) => Math.max(m, q.seq), 0);
+            lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, maxOp, maxQ);
             break;
+          }
           case 'PARTICIPANT_WAITING':
             s.addWaitingParticipant(msg.participant);
             break;
@@ -118,6 +135,7 @@ export default function RoomPage() {
             s.updatePermission(msg.participantId, msg.canEdit);
             break;
           case 'OP_BROADCAST':
+            lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, msg.op.seq ?? 0);
             s.addOperation(msg.op);
             break;
           case 'OP_UNDONE':
@@ -158,6 +176,7 @@ export default function RoomPage() {
             break;
           }
           case 'QUESTION_ADDED':
+            lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, msg.question.seq ?? 0);
             s.addQuestion(msg.question);
             break;
           case 'QUESTION_REPLIED':
@@ -191,6 +210,7 @@ export default function RoomPage() {
 
       ws.onclose = () => {
         if (!closedByUser) {
+          wasDisconnectedRef.current = true;
           useRoomStore.getState().setConnectionState('reconnecting');
           reconnectTimer = window.setTimeout(connect, 1500);
         }
