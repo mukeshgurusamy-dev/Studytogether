@@ -331,12 +331,41 @@ const routes = app
     return c.json(res, 201);
   })
 
+  .get('/api/rooms/:roomId/media', async (c) => {
+    const roomId = c.req.param('roomId');
+    const token = getCookie(c, `st_room_${roomId}`);
+    if (!token) return c.json({ error: 'Unauthorized' }, 401);
+
+    const key = c.req.query('key');
+    if (!key || !key.startsWith(`rooms/${roomId}/`)) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const obj = await c.env.MEDIA_BUCKET.get(key);
+    if (!obj) return c.json({ error: 'Not found' }, 404);
+
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    const ct = headers.get('Content-Type') ?? 'application/octet-stream';
+    const isSafeInline =
+      ct.startsWith('image/') && !ct.includes('svg') ||
+      ct.startsWith('video/') ||
+      ct.startsWith('audio/') ||
+      ct === 'application/pdf';
+    if (!isSafeInline) {
+      const filename = key.split('/').pop() ?? 'file';
+      headers.set('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"`);
+    }
+    headers.set('Cache-Control', 'private, max-age=3600');
+    return new Response(obj.body, { headers });
+  })
+
   .get('/api/rooms/:roomId/media/:key{.+}', async (c) => {
     const roomId = c.req.param('roomId');
     const token = getCookie(c, `st_room_${roomId}`);
     if (!token) return c.json({ error: 'Unauthorized' }, 401);
 
-    const key = c.req.param('key');
+    const key = decodeURIComponent(c.req.param('key'));
     if (!key.startsWith(`rooms/${roomId}/`)) {
       return c.json({ error: 'Forbidden' }, 403);
     }

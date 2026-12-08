@@ -129,12 +129,12 @@ export default function PanelGrid({
                 <>
                   {doc.kind === 'pdf' && doc.r2_key ? (
                     <PdfSurface
-                      url={`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`}
+                      url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                       pageNumber={panel.page}
                     />
                   ) : doc.kind === 'image' && doc.r2_key ? (
                     <ImageSurface
-                      url={`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`}
+                      url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                       alt={doc.title}
                     />
                   ) : (

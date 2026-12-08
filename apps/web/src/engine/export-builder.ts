@@ -84,7 +84,7 @@ export async function buildAnnotatedNotesPdf(
 
     if (doc.kind === 'pdf' && doc.r2_key) {
       try {
-        const res = await fetch(`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`, {
+        const res = await fetch(`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`, {
           credentials: 'include',
         });
         if (res.ok) {

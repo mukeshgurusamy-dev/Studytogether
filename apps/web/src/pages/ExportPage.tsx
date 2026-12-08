@@ -110,7 +110,7 @@ export default function ExportPage() {
                   {snapshot.recordingChunks.map((c) => (
                     <a
                       key={c.chunk_index}
-                      href={`/api/rooms/${roomId}/media/${encodeURIComponent(c.r2_key)}`}
+                      href={`/api/rooms/${roomId}/media?key=${encodeURIComponent(c.r2_key)}`}
                       download={`recording-part-${c.chunk_index + 1}.webm`}
                       className="rounded border border-[#E2DFD7] px-3 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
                     >

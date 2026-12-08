@@ -170,14 +170,24 @@ export default function RoomPage() {
               },
             }));
             break;
-          case 'DOCUMENT_ADDED':
-            s.addDocument({
+          case 'DOCUMENT_ADDED': {
+            const newDoc = {
               ...msg.document,
               slot_index: msg.document.slotIndex,
               r2_key: msg.document.r2Key,
               page_count: msg.document.pageCount,
-            });
+            };
+            s.addDocument(newDoc);
+            // Automatically display newly uploaded material in panel 1
+            if (s.panels.length > 0) {
+              const updatedPanels = s.panels.map((p, i) =>
+                i === 0 ? { ...p, docId: newDoc.id, page: 1 } : p
+              );
+              s.setLayout({ panelCount: s.panelCount, panels: updatedPanels });
+              s.setActiveView(newDoc.id, 1);
+            }
             break;
+          }
           case 'PRESENTER_NAVIGATED':
             if (s.followPresenter) {
               s.setActiveView(msg.presenter.docId, msg.presenter.page);
@@ -586,6 +596,7 @@ export default function RoomPage() {
               key={doc.id}
               onClick={() => {
                 store.setActiveView(doc.id, 1);
+                handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
                 if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
               }}
               className={`rounded-md px-2.5 py-1 text-xs font-medium ${
@@ -816,7 +827,7 @@ export default function RoomPage() {
               renderMediaPanel={(_panel, doc) =>
                 doc.kind === 'video' && doc.r2_key ? (
                   <VideoSurface
-                    url={`/api/rooms/${roomId}/media/${encodeURIComponent(doc.r2_key)}`}
+                    url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                     isCreator={isCreator}
                     syncState={videoSyncMap[doc.id]}
                     onSyncChange={(isPlaying, currentTime) =>
@@ -959,7 +970,7 @@ export default function RoomPage() {
                         <p className="mt-1.5 text-sm text-[#18181B]">{q.body}</p>
                         {q.attachment_r2_key && (
                           <img
-                            src={`/api/rooms/${roomId}/media/${encodeURIComponent(q.attachment_r2_key)}`}
+                            src={`/api/rooms/${roomId}/media?key=${encodeURIComponent(q.attachment_r2_key)}`}
                             alt="Attached sketch"
                             className="mt-2 max-h-36 rounded border border-[#E2DFD7] object-contain"
                           />
