@@ -5,13 +5,14 @@ import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
 import ImageSurface from '../engine/ImageSurface';
 import PdfSurface from '../engine/PdfSurface';
 import UniversalFileSurface from '../engine/UniversalFileSurface';
-import type { RoomDocument } from '../store/useRoomStore';
+import type { DocContentEdit, RoomDocument } from '../store/useRoomStore';
 
 interface PanelGridProps {
   roomId: string;
   panelCount: number;
   panels: PanelConfig[];
   documents: RoomDocument[];
+  docEdits?: Record<string, DocContentEdit>;
   remoteCursors?: RemoteCursorState[];
   isCreator: boolean;
   canEdit: boolean;
@@ -36,6 +37,10 @@ interface PanelGridProps {
   ) => void;
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;
   onAskPin: (docId: string, docVersion: number, page: number, x: number, y: number) => void;
+  onSyncDocEdit?: (
+    docId: string,
+    edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }
+  ) => void;
   renderMediaPanel?: (panel: PanelConfig, doc: RoomDocument) => React.ReactNode;
 }
 
@@ -44,6 +49,7 @@ export default function PanelGrid({
   panelCount,
   panels,
   documents,
+  docEdits = {},
   remoteCursors = [],
   isCreator,
   canEdit,
@@ -55,6 +61,7 @@ export default function PanelGrid({
   onLiveDraw,
   onCursorMove,
   onAskPin,
+  onSyncDocEdit,
   renderMediaPanel,
 }: PanelGridProps) {
   const visiblePanels = focusedPanelId
@@ -143,6 +150,12 @@ export default function PanelGrid({
                   url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                   filename={doc.title}
                   pageNumber={panel.page}
+                  syncedEdit={docEdits[doc.id]}
+                  onSyncEdit={
+                    canEdit && onSyncDocEdit
+                      ? (edit) => onSyncDocEdit(doc.id, edit)
+                      : undefined
+                  }
                 />
               ) : (
                 <>

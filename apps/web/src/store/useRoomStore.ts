@@ -75,6 +75,13 @@ export interface LiveDrawState {
   updatedAt: number;
 }
 
+export interface DocContentEdit {
+  isTable: boolean;
+  textContent?: string;
+  tableRows?: string[][];
+  updatedAt: number;
+}
+
 interface RoomStoreState {
   tool: DrawingTool;
   color: string;
@@ -92,6 +99,7 @@ interface RoomStoreState {
   me: RoomParticipant | null;
   participants: RoomParticipant[];
   documents: RoomDocument[];
+  docEdits: Record<string, DocContentEdit>;
   operations: RoomOperation[];
   liveDraws: Record<string, LiveDrawState>;
   questions: RoomQuestion[];
@@ -116,6 +124,7 @@ interface RoomStoreState {
   addWaitingParticipant: (p: { id: string; displayName: string }) => void;
   addDocument: (doc: RoomDocument) => void;
   removeDocument: (docId: string) => void;
+  setDocEdit: (docId: string, edit: DocContentEdit) => void;
   setLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   applyPresenterLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   applyPresenterNavigate: (docId: string, page: number) => void;
@@ -142,6 +151,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   me: null,
   participants: [],
   documents: [],
+  docEdits: {},
   operations: [],
   liveDraws: {},
   questions: [],
@@ -178,6 +188,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         me: s.me,
         participants: s.participants ?? [],
         documents: s.documents ?? [],
+        docEdits: s.docEdits ?? {},
         panelCount: pCount,
         panels: pPanels,
         activeDocId: pDocId,
@@ -285,6 +296,11 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         ),
       };
     }),
+
+  setDocEdit: (docId, edit) =>
+    set((state) => ({
+      docEdits: { ...state.docEdits, [docId]: edit },
+    })),
 
   setLayout: (layout) => set({ panelCount: layout.panelCount, panels: layout.panels }),
 

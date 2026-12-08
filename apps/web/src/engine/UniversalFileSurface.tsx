@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -21,6 +21,17 @@ interface UniversalFileSurfaceProps {
   url: string;
   filename: string;
   pageNumber?: number;
+  syncedEdit?: {
+    isTable: boolean;
+    textContent?: string;
+    tableRows?: string[][];
+    updatedAt?: number;
+  };
+  onSyncEdit?: (edit: {
+    isTable: boolean;
+    textContent?: string;
+    tableRows?: string[][];
+  }) => void;
 }
 
 type DetectedKind =
@@ -165,9 +176,22 @@ export default function UniversalFileSurface({
   url,
   filename,
   pageNumber = 1,
+  syncedEdit,
+  onSyncEdit,
 }: UniversalFileSurfaceProps) {
   const kind = detectFileKind(filename);
   const badge = getExtensionBadge(filename);
+  const syncTimerRef = useRef<number | null>(null);
+  const onSyncEditRef = useRef(onSyncEdit);
+  onSyncEditRef.current = onSyncEdit;
+
+  const scheduleSync = (edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }) => {
+    if (!onSyncEditRef.current) return;
+    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      onSyncEditRef.current?.(edit);
+    }, 80);
+  };
 
   const [loading, setLoading] = useState(
     kind === 'docx' || kind === 'xlsx' || kind === 'csv' || kind === 'json' || kind === 'xml' || kind === 'code'
@@ -284,8 +308,21 @@ export default function UniversalFileSurface({
 
     return () => {
       cancelled = true;
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
   }, [url, filename, kind]);
+
+  // Apply live remote collaborative edits smoothly when received from host/editors
+  useEffect(() => {
+    if (!syncedEdit) return;
+    if (syncedEdit.isTable && Array.isArray(syncedEdit.tableRows)) {
+      setTableRows(syncedEdit.tableRows.map((r) => [...r]));
+      setIsDirty(true);
+    } else if (!syncedEdit.isTable && typeof syncedEdit.textContent === 'string') {
+      setTextContent(syncedEdit.textContent);
+      setIsDirty(true);
+    }
+  }, [syncedEdit]);
 
   const handleCopy = async () => {
     const contentToCopy =
@@ -304,27 +341,32 @@ export default function UniversalFileSurface({
 
   const handleFormatContent = () => {
     setFormatError(null);
-    if (kind === 'json') {
-      try {
-        const pretty = JSON.stringify(JSON.parse(textContent), null, 2);
+      if (kind === 'json') {
+        try {
+          const pretty = JSON.stringify(JSON.parse(textContent), null, 2);
+          setTextContent(pretty);
+          setIsDirty(pretty !== originalText);
+          scheduleSync({ isTable: false, textContent: pretty });
+        } catch (err) {
+          setFormatError(err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON');
+        }
+      } else if (kind === 'xml') {
+        const pretty = formatXml(textContent);
         setTextContent(pretty);
         setIsDirty(pretty !== originalText);
-      } catch (err) {
-        setFormatError(err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON');
+        scheduleSync({ isTable: false, textContent: pretty });
       }
-    } else if (kind === 'xml') {
-      const pretty = formatXml(textContent);
-      setTextContent(pretty);
-      setIsDirty(pretty !== originalText);
-    }
   };
 
   const handleResetEdits = () => {
     setFormatError(null);
     if (kind === 'xlsx' || kind === 'csv') {
-      setTableRows(originalRows.map((r) => [...r]));
+      const restored = originalRows.map((r) => [...r]);
+      setTableRows(restored);
+      scheduleSync({ isTable: true, tableRows: restored });
     } else {
       setTextContent(originalText);
+      scheduleSync({ isTable: false, textContent: originalText });
     }
     setIsDirty(false);
   };
@@ -363,6 +405,7 @@ export default function UniversalFileSurface({
         copy[colIdx] = value;
         return copy;
       });
+      scheduleSync({ isTable: true, tableRows: next });
       return next;
     });
     setIsDirty(true);
@@ -371,15 +414,21 @@ export default function UniversalFileSurface({
   const addRow = () => {
     setTableRows((prev) => {
       const cols = Math.max(1, prev[0]?.length ?? 3);
-      return [...prev, Array.from({ length: cols }, () => '')];
+      const next = [...prev, Array.from({ length: cols }, () => '')];
+      scheduleSync({ isTable: true, tableRows: next });
+      return next;
     });
     setIsDirty(true);
   };
 
   const addColumn = () => {
     setTableRows((prev) => {
-      if (prev.length === 0) return [['Col 1']];
-      return prev.map((r, ri) => [...r, ri === 0 ? `Col ${r.length + 1}` : '']);
+      const next =
+        prev.length === 0
+          ? [['Col 1']]
+          : prev.map((r, ri) => [...r, ri === 0 ? `Col ${r.length + 1}` : '']);
+      scheduleSync({ isTable: true, tableRows: next });
+      return next;
     });
     setIsDirty(true);
   };
@@ -616,12 +665,18 @@ export default function UniversalFileSurface({
           <textarea
             value={textContent}
             onChange={(e) => {
-              setTextContent(e.target.value);
-              setIsDirty(e.target.value !== originalText);
+              const val = e.target.value;
+              setTextContent(val);
+              setIsDirty(val !== originalText);
+              scheduleSync({ isTable: false, textContent: val });
             }}
             spellCheck
             className="min-h-[480px] w-full flex-1 resize-none border-0 bg-white p-4 text-sm leading-relaxed text-[#18181B] focus:outline-none"
           />
+        ) : isDirty ? (
+          <div className="min-h-[480px] flex-1 overflow-auto whitespace-pre-wrap bg-white p-5 text-sm leading-relaxed text-[#18181B]">
+            {textContent}
+          </div>
         ) : (
           <iframe
             title={filename}
@@ -691,8 +746,10 @@ export default function UniversalFileSurface({
         <textarea
           value={textContent}
           onChange={(e) => {
-            setTextContent(e.target.value);
-            setIsDirty(e.target.value !== originalText);
+            const val = e.target.value;
+            setTextContent(val);
+            setIsDirty(val !== originalText);
+            scheduleSync({ isTable: false, textContent: val });
           }}
           spellCheck={false}
           className="min-h-[480px] w-full flex-1 resize-none border-0 bg-[#FAFAFA] p-4 font-mono text-xs leading-relaxed text-[#18181B] focus:outline-none"

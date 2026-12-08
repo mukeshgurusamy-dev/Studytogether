@@ -241,6 +241,10 @@ export default function RoomPage() {
             s.removeDocument(msg.docId);
             break;
           }
+          case 'DOC_CONTENT_UPDATED': {
+            s.setDocEdit(msg.docId, msg.edit);
+            break;
+          }
           case 'PRESENTER_NAVIGATED':
             s.applyPresenterNavigate(msg.presenter.docId, msg.presenter.page);
             break;
@@ -1223,6 +1227,7 @@ export default function RoomPage() {
               panelCount={store.panelCount}
               panels={store.panels}
               documents={store.documents}
+              docEdits={store.docEdits}
               remoteCursors={Object.values(remoteCursors)}
               isCreator={isCreator}
               canEdit={canEdit}
@@ -1241,6 +1246,10 @@ export default function RoomPage() {
                 store.setActiveView(docId, page);
                 setPendingPin({ x, y });
                 setDrawerTab('qa');
+              }}
+              onSyncDocEdit={(docId, edit) => {
+                store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
+                sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
               }}
               renderMediaPanel={(_panel, doc) =>
                 doc.kind === 'video' && doc.r2_key ? (

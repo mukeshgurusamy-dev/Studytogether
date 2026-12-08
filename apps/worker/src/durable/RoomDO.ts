@@ -469,6 +469,17 @@ export class RoomDO extends DurableObject<Env> {
 
     const layoutRaw = this.getMeta('layout');
     const presenterRaw = this.getMeta('presenterDoc');
+    const editRows = this.sql
+      .exec<{ key: string; value: string }>("SELECT key, value FROM room_meta WHERE key LIKE 'doc_edit:%'")
+      .toArray();
+    const docEdits: Record<string, unknown> = {};
+    for (const row of editRows) {
+      try {
+        docEdits[row.key.slice('doc_edit:'.length)] = JSON.parse(row.value);
+      } catch {
+        // ignore malformed entry
+      }
+    }
 
     return {
       roomId: this.getMeta('roomId'),
@@ -477,6 +488,7 @@ export class RoomDO extends DurableObject<Env> {
       me: participants.find((p) => p.id === viewerId) ?? null,
       participants,
       documents,
+      docEdits,
       layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
       presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
       operations,
@@ -781,6 +793,25 @@ export class RoomDO extends DurableObject<Env> {
           }
           this.broadcastAdmitted({ type: 'DOCUMENT_DELETED', docId: msg.docId });
         }
+        break;
+      }
+      case 'DOC_CONTENT_SYNC': {
+        if (!sender.can_edit) return;
+        const editPayload = {
+          isTable: msg.isTable,
+          textContent: msg.textContent,
+          tableRows: msg.tableRows,
+          updatedAt: Date.now(),
+        };
+        this.setMeta(`doc_edit:${msg.docId}`, JSON.stringify(editPayload));
+        this.broadcastAdmitted(
+          {
+            type: 'DOC_CONTENT_UPDATED',
+            docId: msg.docId,
+            edit: editPayload,
+          },
+          sender.id
+        );
         break;
       }
       case 'PRESENTER_NAVIGATE': {

@@ -165,6 +165,13 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('DELETE_DOCUMENT'),
     docId: z.string().min(1),
   }),
+  z.object({
+    type: z.literal('DOC_CONTENT_SYNC'),
+    docId: z.string().min(1),
+    isTable: z.boolean(),
+    textContent: z.string().max(400_000).optional(),
+    tableRows: z.array(z.array(z.string())).max(600).optional(),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;
