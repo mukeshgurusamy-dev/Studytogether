@@ -28,6 +28,16 @@ export interface BookmarkRecord {
   createdAt: number;
 }
 
+export interface PrivateFileRecord {
+  id: string;
+  roomId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  blob: Blob;
+  createdAt: number;
+}
+
 interface StudyDbSchema extends DBSchema {
   'private-notes': {
     key: string;
@@ -44,13 +54,18 @@ interface StudyDbSchema extends DBSchema {
     value: BookmarkRecord;
     indexes: { 'by-room': string };
   };
+  'private-files': {
+    key: string;
+    value: PrivateFileRecord;
+    indexes: { 'by-room': string };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<StudyDbSchema>> | null = null;
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<StudyDbSchema>('studytogether-local', 2, {
+    dbPromise = openDB<StudyDbSchema>('studytogether-local', 3, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('private-notes')) {
           const notes = db.createObjectStore('private-notes', { keyPath: 'id' });
@@ -66,6 +81,10 @@ function getDb() {
         if (!db.objectStoreNames.contains('bookmarks')) {
           const bm = db.createObjectStore('bookmarks', { keyPath: 'id' });
           bm.createIndex('by-room', 'roomId');
+        }
+        if (!db.objectStoreNames.contains('private-files')) {
+          const pf = db.createObjectStore('private-files', { keyPath: 'id' });
+          pf.createIndex('by-room', 'roomId');
         }
       },
     });
@@ -106,4 +125,19 @@ export async function saveBookmark(bm: BookmarkRecord): Promise<void> {
 export async function getBookmarksForRoom(roomId: string): Promise<BookmarkRecord[]> {
   const db = await getDb();
   return db.getAllFromIndex('bookmarks', 'by-room', roomId);
+}
+
+export async function savePrivateFile(file: PrivateFileRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('private-files', file);
+}
+
+export async function getPrivateFilesForRoom(roomId: string): Promise<PrivateFileRecord[]> {
+  const db = await getDb();
+  return db.getAllFromIndex('private-files', 'by-room', roomId);
+}
+
+export async function deletePrivateFile(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('private-files', id);
 }

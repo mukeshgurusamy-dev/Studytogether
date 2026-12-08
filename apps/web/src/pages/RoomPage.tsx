@@ -12,6 +12,7 @@ import {
   Highlighter,
   Image as ImageIcon,
   LayoutGrid,
+  Lock,
   LogOut,
   MessageSquare,
   Monitor,
@@ -37,15 +38,20 @@ import PanelGrid from '../components/PanelGrid';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
 import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
+import UniversalFileSurface from '../engine/UniversalFileSurface';
 import VideoSurface from '../engine/VideoSurface';
 import {
+  deletePrivateFile,
   enqueuePendingDraft,
   getBookmarksForRoom,
   getPendingDrafts,
+  getPrivateFilesForRoom,
   removePendingDraft,
   saveBookmark,
+  savePrivateFile,
   savePrivateNote,
   type BookmarkRecord,
+  type PrivateFileRecord,
 } from '../lib/offline-db';
 import { useRoomStore } from '../store/useRoomStore';
 
@@ -69,6 +75,11 @@ export default function RoomPage() {
   const [myNoteText, setMyNoteText] = useState('');
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [privateFiles, setPrivateFiles] = useState<PrivateFileRecord[]>([]);
+  const [openPrivateFile, setOpenPrivateFile] = useState<{
+    file: PrivateFileRecord;
+    objectUrl: string;
+  } | null>(null);
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
   const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
   const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
@@ -333,6 +344,7 @@ export default function RoomPage() {
 
     connect();
     void getBookmarksForRoom(roomId).then(setBookmarks);
+    void getPrivateFilesForRoom(roomId).then(setPrivateFiles);
     void navigator.storage?.persist?.().catch(() => {});
     return () => {
       closedByUser = true;
@@ -340,6 +352,53 @@ export default function RoomPage() {
       wsRef.current?.close();
     };
   }, [roomId, navigate]);
+
+  const handleAddPrivateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 50 * 1024 * 1024) {
+      store.setBannerNotice('Private file exceeds 50 MB local browser storage limit.');
+      return;
+    }
+    const record: PrivateFileRecord = {
+      id: crypto.randomUUID(),
+      roomId,
+      name: file.name,
+      mimeType: file.type || 'application/octet-stream',
+      size: file.size,
+      blob: file,
+      createdAt: Date.now(),
+    };
+    await savePrivateFile(record);
+    setPrivateFiles((prev) => [record, ...prev]);
+  };
+
+  const handleOpenPrivateFile = (file: PrivateFileRecord) => {
+    setOpenPrivateFile((prev) => {
+      if (prev) URL.revokeObjectURL(prev.objectUrl);
+      return { file, objectUrl: URL.createObjectURL(file.blob) };
+    });
+  };
+
+  const handleClosePrivateFile = () => {
+    setOpenPrivateFile((prev) => {
+      if (prev) URL.revokeObjectURL(prev.objectUrl);
+      return null;
+    });
+  };
+
+  const handleDeletePrivateFile = async (id: string) => {
+    await deletePrivateFile(id);
+    setPrivateFiles((prev) => prev.filter((f) => f.id !== id));
+    setOpenPrivateFile((prev) => {
+      if (prev && prev.file.id === id) {
+        URL.revokeObjectURL(prev.objectUrl);
+        return null;
+      }
+      return prev;
+    });
+  };
 
   const handleUploadMaterial = async (
     e: React.ChangeEvent<HTMLInputElement>,
@@ -1565,8 +1624,64 @@ export default function RoomPage() {
                   value={myNoteText}
                   onChange={(e) => handleSaveNote(e.target.value)}
                   placeholder="Write your own private notes for this page. Never shared unless you attach them to a question."
-                  className="flex-1 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-sm"
+                  className="min-h-[140px] flex-1 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-sm"
                 />
+
+                {/* Private Personal Files (100% local IndexedDB — never uploaded or visible to anyone else) */}
+                <div className="mt-3 border-t border-[#E2DFD7] pt-2.5">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#18181B]">
+                      <Lock className="h-3 w-3 text-[#2563EB]" /> Private Files ({privateFiles.length})
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#18181B] hover:bg-[#F1EFEA]">
+                      <Plus className="h-3 w-3" /> Add private file
+                      <input type="file" className="hidden" onChange={handleAddPrivateFile} />
+                    </label>
+                  </div>
+                  <p className="mb-2 text-[10px] text-[#71717A]">
+                    Stored only on your device. Never visible to the host, editors, or other students.
+                  </p>
+                  {privateFiles.length === 0 ? (
+                    <p className="rounded border border-dashed border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-2 text-center text-[11px] text-[#71717A]">
+                      Keep personal PDFs, code, JSON, CSV, DOCX, images, or audio here.
+                    </p>
+                  ) : (
+                    <div className="max-h-36 space-y-1 overflow-y-auto">
+                      {privateFiles.map((pf) => (
+                        <div
+                          key={pf.id}
+                          className="flex items-center justify-between gap-1.5 rounded border border-[#E2DFD7] bg-[#F8F7F4] px-2 py-1 text-xs"
+                        >
+                          <button
+                            onClick={() => handleOpenPrivateFile(pf)}
+                            title={`Open ${pf.name}`}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left hover:text-[#2563EB]"
+                          >
+                            <FileText className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+                            <span className="truncate font-medium">{pf.name}</span>
+                            <span className="shrink-0 text-[10px] text-[#71717A]">
+                              {pf.size >= 1024 * 1024
+                                ? `${(pf.size / (1024 * 1024)).toFixed(1)} MB`
+                                : `${Math.max(1, Math.round(pf.size / 1024))} KB`}
+                            </span>
+                          </button>
+                          <button
+                            onClick={() => {
+                              if (window.confirm(`Delete private file "${pf.name}" from this device?`)) {
+                                void handleDeletePrivateFile(pf.id);
+                              }
+                            }}
+                            title={`Delete ${pf.name}`}
+                            className="rounded p-0.5 text-[#71717A] hover:bg-red-50 hover:text-red-600"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 {bookmarks.length > 0 && (
                   <div className="mt-3 border-t border-[#E2DFD7] pt-2.5">
                     <p className="mb-1.5 text-xs font-semibold text-[#52525B]">
@@ -1726,6 +1841,42 @@ export default function RoomPage() {
           </>
         )}
       </div>
+
+      {/* Private Personal File Viewer & Editor Overlay (100% local — only visible to you) */}
+      {openPrivateFile && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-6"
+          onClick={handleClosePrivateFile}
+        >
+          <div
+            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#18181B] px-3.5 py-2 text-xs text-white">
+              <div className="flex items-center gap-2 min-w-0">
+                <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <span className="font-semibold truncate">{openPrivateFile.file.name}</span>
+                <span className="hidden sm:inline rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
+                  Private — Only visible to you
+                </span>
+              </div>
+              <button
+                onClick={handleClosePrivateFile}
+                className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
+                title="Close private viewer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-auto">
+              <UniversalFileSurface
+                url={openPrivateFile.objectUrl}
+                filename={openPrivateFile.file.name}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
