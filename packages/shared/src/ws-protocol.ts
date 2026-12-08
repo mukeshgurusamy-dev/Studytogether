@@ -136,6 +136,11 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('TOGGLE_AUTO_ADMIT'),
     enabled: z.boolean(),
   }),
+  z.object({
+    type: z.literal('BOOKMARK_SIGNAL'),
+    docId: z.string().min(1),
+    page: z.number().int().min(1),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

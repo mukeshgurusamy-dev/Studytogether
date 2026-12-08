@@ -19,6 +19,7 @@ export class RoomDO extends DurableObject<Env> {
   private questionCooldowns = new Map<string, number>();
   private mutedSenders = new Set<string>();
   private questionFlags = new Map<string, Set<string>>();
+  private bookmarkHeat = new Map<string, Set<string>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -944,6 +945,22 @@ export class RoomDO extends DurableObject<Env> {
         if (sender.role !== 'creator') return;
         this.setMeta('autoAdmit', msg.enabled ? '1' : '0');
         this.broadcastToRole('creator', { type: 'AUTO_ADMIT_UPDATED', enabled: msg.enabled });
+        break;
+      }
+      case 'BOOKMARK_SIGNAL': {
+        // Anonymous passive confusion counter (Chen & Kizilcec, L@S 2020) — zero note text or identity exposed
+        const key = `${msg.docId}:${msg.page}`;
+        let set = this.bookmarkHeat.get(key);
+        if (!set) {
+          set = new Set();
+          this.bookmarkHeat.set(key, set);
+        }
+        set.add(sender.id);
+        const heatmap: Record<string, number> = {};
+        for (const [k, s] of this.bookmarkHeat.entries()) {
+          if (s.size >= 2) heatmap[k] = s.size;
+        }
+        this.broadcastToRole('creator', { type: 'CONFUSION_HEATMAP_UPDATED', heatmap });
         break;
       }
     }

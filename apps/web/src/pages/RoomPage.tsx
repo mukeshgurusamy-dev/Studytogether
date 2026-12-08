@@ -68,6 +68,7 @@ export default function RoomPage() {
   const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [lowDataMode, setLowDataMode] = useState(false);
+  const [confusionHeatmap, setConfusionHeatmap] = useState<Record<string, number>>({});
   const [flagCounts, setFlagCounts] = useState<Record<string, number>>({});
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const supportsScreenShare =
@@ -264,6 +265,9 @@ export default function RoomPage() {
           case 'AUTO_ADMIT_UPDATED':
             setAutoAdmit(Boolean(msg.enabled));
             break;
+          case 'CONFUSION_HEATMAP_UPDATED':
+            setConfusionHeatmap(msg.heatmap ?? {});
+            break;
           case 'BANNER_NOTICE':
           case 'ERROR':
             if (msg.message) s.setBannerNotice(msg.message);
@@ -433,6 +437,7 @@ export default function RoomPage() {
     };
     await saveBookmark(bm);
     setBookmarks((prev) => [...prev, bm]);
+    sendWs({ type: 'BOOKMARK_SIGNAL', docId: activeDoc.id, page: store.activePage });
     store.setBannerNotice(`Bookmarked ${activeDoc.title} (Page ${store.activePage}) to My Notes.`);
   };
 
@@ -645,6 +650,11 @@ export default function RoomPage() {
             >
               {waitingParticipants.length} waiting
             </button>
+          )}
+          {isCreator && confusionHeatmap[`${activeDoc.id}:${store.activePage}`] >= 2 && (
+            <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 text-xs font-medium text-[#B91C1C]">
+              p.{store.activePage} · {confusionHeatmap[`${activeDoc.id}:${store.activePage}`]} bookmarks
+            </span>
           )}
           {slowDownCount > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-xs font-medium text-[#B45309]">
