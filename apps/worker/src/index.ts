@@ -363,6 +363,27 @@ const routes = app
     const token = getCookie(c, `st_room_${roomId}`);
     if (!token) return c.json({ error: 'Unauthorized' }, 401);
 
+    let participant: ParticipantJwtPayload;
+    try {
+      participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    } catch {
+      return c.json({ error: 'Unauthorized' }, 401);
+    }
+    if (participant.roomId !== roomId) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const statusRow = await stub.getParticipantStatus(participant.sub);
+    if (
+      !statusRow ||
+      (statusRow.status !== 'admitted' &&
+        statusRow.status !== 'left' &&
+        statusRow.status !== 'removed')
+    ) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
     const key = c.req.query('key');
     if (!key || !key.startsWith(`rooms/${roomId}/`)) {
       return c.json({ error: 'Forbidden' }, 403);
