@@ -50,6 +50,7 @@ import {
   getBookmarksForRoom,
   getPendingDrafts,
   getPrivateFilesForRoom,
+  getPrivateNotesForRoom,
   removePendingDraft,
   saveBookmark,
   savePrivateFile,
@@ -109,6 +110,7 @@ export default function RoomPage() {
   const [replyBody, setReplyBody] = useState('');
   const [replyAttachmentKey, setReplyAttachmentKey] = useState<string | null>(null);
   const [myNoteText, setMyNoteText] = useState('');
+  const [privateNotesMap, setPrivateNotesMap] = useState<Record<string, string>>({});
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [privateFiles, setPrivateFiles] = useState<PrivateFileRecord[]>([]);
@@ -455,6 +457,13 @@ export default function RoomPage() {
     connect();
     void getBookmarksForRoom(roomId).then(setBookmarks);
     void getPrivateFilesForRoom(roomId).then(setPrivateFiles);
+    void getPrivateNotesForRoom(roomId).then((notes) => {
+      const map: Record<string, string> = {};
+      for (const n of notes) {
+        map[n.id] = n.text;
+      }
+      setPrivateNotesMap(map);
+    });
     void navigator.storage?.persist?.().catch(() => {});
     return () => {
       closedByUser = true;
@@ -652,11 +661,18 @@ export default function RoomPage() {
     store.setBannerNotice(`Bookmarked ${activeDoc.title} (Page ${store.activePage}) to My Notes.`);
   };
 
+  const noteKey = `${roomId}:${activeDoc.id}:${store.activePage}`;
+
+  useEffect(() => {
+    setMyNoteText(privateNotesMap[noteKey] ?? '');
+  }, [noteKey, privateNotesMap]);
+
   const handleSaveNote = async (text: string) => {
     setMyNoteText(text);
+    setPrivateNotesMap((prev) => ({ ...prev, [noteKey]: text }));
     setNoteStatus('Saving...');
     await savePrivateNote({
-      id: `${roomId}:${activeDoc.id}:${store.activePage}`,
+      id: noteKey,
       roomId,
       docId: activeDoc.id,
       page: store.activePage,
