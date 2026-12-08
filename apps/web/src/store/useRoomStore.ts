@@ -70,7 +70,7 @@ export interface LiveDrawState {
   docId: string;
   docVersion: number;
   page: number;
-  kind: 'stroke' | 'highlighter' | 'rect' | 'arrow';
+  kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'move';
   payload: unknown;
   updatedAt: number;
 }

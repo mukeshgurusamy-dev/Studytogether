@@ -64,8 +64,8 @@ function SingleRemoteCursor({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
-      // Framerate-independent exponential smoothing (k = 20 -> snappy & silky on 60/120/144Hz)
-      const alpha = 1 - Math.exp(-20 * dt);
+      // Framerate-independent exponential smoothing (k = 28 -> ultra-responsive on 60/120/144/240Hz)
+      const alpha = 1 - Math.exp(-28 * dt);
       const curr = currentRef.current;
       const tgt = targetRef.current;
       curr.x += (tgt.x - curr.x) * alpha;

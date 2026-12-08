@@ -32,7 +32,7 @@ interface PanelGridProps {
     docId: string,
     docVersion: number,
     page: number,
-    kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'clear',
+    kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'move' | 'clear',
     payload?: unknown
   ) => void;
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;

@@ -27,7 +27,7 @@ interface AnnotationCanvasProps {
   }) => void;
   onMoveOp?: (opId: string, dx: number, dy: number) => void;
   onLiveDraw?: (
-    kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'clear',
+    kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'move' | 'clear',
     payload?: unknown
   ) => void;
   onCursorMove: (x: number, y: number, isLaser: boolean) => void;
@@ -314,6 +314,67 @@ export default function AnnotationCanvas({
             }
             ctx.restore();
           }
+        } else if (draw.kind === 'move') {
+          const m = draw.payload as { opId?: string; dx?: number; dy?: number };
+          const op = m?.opId ? pageOpsMapRef.current.get(m.opId) : undefined;
+          if (op && typeof m.dx === 'number' && typeof m.dy === 'number') {
+            ctx.save();
+            ctx.globalAlpha = 0.72;
+            if (op.kind === 'stroke' || op.kind === 'highlighter') {
+              const p = op.payload as { points: NormalizedPoint[]; color: string; size: number };
+              const shifted: NormalizedPoint[] = p.points.map(([x, y, pr]) => [
+                x + m.dx!,
+                y + m.dy!,
+                pr,
+              ]);
+              renderNormalizedStrokeToCanvas(
+                ctx,
+                shifted,
+                r.width,
+                r.height,
+                p.color,
+                p.size,
+                op.kind === 'highlighter'
+              );
+            } else if (op.kind === 'shape') {
+              const s = op.payload as {
+                shape: 'rect' | 'arrow';
+                x1: number;
+                y1: number;
+                x2: number;
+                y2: number;
+                color: string;
+                size: number;
+              };
+              const x1 = (s.x1 + m.dx) * r.width;
+              const y1 = (s.y1 + m.dy) * r.height;
+              const x2 = (s.x2 + m.dx) * r.width;
+              const y2 = (s.y2 + m.dy) * r.height;
+              ctx.strokeStyle = s.color;
+              ctx.lineWidth = s.size;
+              ctx.lineCap = 'round';
+              ctx.lineJoin = 'round';
+              if (s.shape === 'rect') {
+                ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+              } else {
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                const angle = Math.atan2(y2 - y1, x2 - x1);
+                const head = 10 + s.size;
+                ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+                ctx.moveTo(x2, y2);
+                ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+                ctx.stroke();
+              }
+            } else if (op.kind === 'text') {
+              const t = op.payload as { x: number; y: number; text: string; color: string; fontSize: number };
+              ctx.fillStyle = t.color;
+              ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
+              ctx.fillText(t.text, (t.x + m.dx) * r.width, (t.y + m.dy) * r.height);
+            }
+            ctx.restore();
+          }
         }
       }
 
@@ -556,6 +617,14 @@ export default function AnnotationCanvas({
       if (draggingOpRef.current) {
         draggingOpRef.current.dx = pt[0] - draggingOpRef.current.startX;
         draggingOpRef.current.dy = pt[1] - draggingOpRef.current.startY;
+        if (now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+          lastLiveDrawSentRef.current = now;
+          onLiveDrawRef.current?.('move', {
+            opId: draggingOpRef.current.op.opId,
+            dx: draggingOpRef.current.dx,
+            dy: draggingOpRef.current.dy,
+          });
+        }
         return;
       }
 
@@ -594,6 +663,7 @@ export default function AnnotationCanvas({
       if (draggingOpRef.current) {
         const { op, dx, dy } = draggingOpRef.current;
         draggingOpRef.current = null;
+        onLiveDrawRef.current?.('clear');
         if (Math.hypot(dx, dy) > 0.002) {
           const clamp = (v: number) => Math.min(1, Math.max(0, v));
           let nextPayload: unknown = op.payload;

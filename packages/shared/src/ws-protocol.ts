@@ -55,7 +55,7 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     docId: z.string().min(1),
     docVersion: z.number().int().min(1),
     page: z.number().int().min(1),
-    kind: z.enum(['stroke', 'highlighter', 'rect', 'arrow', 'clear']),
+    kind: z.enum(['stroke', 'highlighter', 'rect', 'arrow', 'move', 'clear']),
     payload: z.unknown().optional(),
   }),
   z.object({
