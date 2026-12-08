@@ -184,7 +184,7 @@ export default function AnnotationCanvas({
     active.width = Math.max(1, Math.floor(rect.width * dpr));
     active.height = Math.max(1, Math.floor(rect.height * dpr));
 
-    const ctx = active.getContext('2d', { desynchronized: true });
+    const ctx = active.getContext('2d', { alpha: true });
     if (!ctx) return;
 
     let rafId = 0;

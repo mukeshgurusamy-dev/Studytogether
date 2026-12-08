@@ -316,6 +316,7 @@ export default function RoomPage() {
     kind: 'pdf' | 'image' | 'video' | 'other'
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     const maxBytes =
       kind === 'pdf'
