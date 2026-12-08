@@ -21,7 +21,13 @@ import {
 } from 'lucide-react';
 import PdfSurface from './PdfSurface';
 import RichMathText from '../components/RichMathText';
-import { canRunFile, runCodeInBrowser, type CodeRunResult } from './code-runner';
+import {
+  buildCssPreviewHtml,
+  canRunFile,
+  getLanguageInfo,
+  runCodeInBrowser,
+  type CodeRunResult,
+} from './code-runner';
 import { extractTextFromImageUrl } from './ocr-helper';
 import { useSmoothScrollSync, type ScrollSyncTarget } from '../hooks/useSmoothScrollSync';
 
@@ -71,7 +77,7 @@ const JSON_EXT = /\.(json|geojson|har|ipynb)$/i;
 const XML_EXT = /\.(xml|svg|html?|xhtml|plist|rss|atom|xaml)$/i;
 const MERMAID_EXT = /\.(mmd|mermaid)$/i;
 const CODE_EXT =
-  /\.(md|markdown|txt|log|ini|env|cfg|conf|toml|ya?ml|js|jsx|mjs|cjs|ts|tsx|py|java|c|h|cpp|cc|hpp|cs|go|rs|rb|php|swift|kt|kts|scala|sql|sh|bash|zsh|ps1|bat|cmd|css|scss|sass|less|r|lua|dart|graphql|gql|dockerfile|gitignore|tex|bib|properties)$/i;
+  /\.(md|markdown|txt|log|ini|env|cfg|conf|toml|ya?ml|js|jsx|mjs|cjs|ts|tsx|py|java|c|h|cpp|cc|cxx|hpp|cs|go|rs|rb|php|swift|kt|kts|scala|sql|sh|bash|zsh|ps1|bat|cmd|css|scss|sass|less|r|lua|dart|pl|hs|zig|graphql|gql|dockerfile|gitignore|tex|bib|properties)$/i;
 
 function detectFileKind(filename: string): DetectedKind {
   const lower = filename.toLowerCase();
@@ -258,6 +264,11 @@ export default function UniversalFileSurface({
   const [wrapLines, setWrapLines] = useState(false);
   const [copied, setCopied] = useState(false);
   const runnableLang = canRunFile(filename);
+  const langInfo = runnableLang ? getLanguageInfo(runnableLang) : null;
+  const isWebPreview = runnableLang === 'html' || runnableLang === 'css';
+  const [showWebPreview, setShowWebPreview] = useState(true);
+  const [showStdin, setShowStdin] = useState(false);
+  const [stdinText, setStdinText] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
   const [ocrProgress, setOcrProgress] = useState<number | null>(null);
@@ -277,10 +288,10 @@ export default function UniversalFileSurface({
   };
 
   const handleRunCode = async () => {
-    if (!runnableLang || isRunning) return;
+    if (!runnableLang || isRunning || isWebPreview) return;
     setIsRunning(true);
     try {
-      const result = await runCodeInBrowser(runnableLang, textContent);
+      const result = await runCodeInBrowser(runnableLang, textContent, stdinText);
       setRunResult(result);
     } finally {
       setIsRunning(false);
@@ -300,6 +311,8 @@ export default function UniversalFileSurface({
     setDocxHtml('');
     setMermaidSvg('');
     setMermaidError(null);
+    setShowWebPreview(true);
+    setStdinText('');
     setRunResult(null);
     setOcrText(null);
     setOcrProgress(null);
@@ -370,7 +383,7 @@ export default function UniversalFileSurface({
             } catch {
               formatted = clipped;
             }
-          } else if (kind === 'xml') {
+          } else if (kind === 'xml' && !/\.(html?|xhtml)$/i.test(filename)) {
             formatted = formatXml(clipped);
           }
           if (!cancelled) {
@@ -689,16 +702,44 @@ export default function UniversalFileSurface({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {runnableLang && (
+          {!isEditing && isWebPreview && (
             <button
-              onClick={() => void handleRunCode()}
-              disabled={isRunning || loading}
-              title={`Run ${runnableLang.toUpperCase()} directly in browser`}
-              className="inline-flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              onClick={() => setShowWebPreview((p) => !p)}
+              title={`Toggle live ${langInfo?.label ?? 'Web'} preview`}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                showWebPreview
+                  ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+              }`}
             >
-              <Play className="h-3 w-3" />
-              {isRunning ? 'Running…' : 'Run'}
+              <Eye className="h-3 w-3" />
+              {showWebPreview ? 'Source' : 'Live Preview'}
             </button>
+          )}
+
+          {runnableLang && !isWebPreview && (
+            <>
+              <button
+                onClick={() => void handleRunCode()}
+                disabled={isRunning || loading}
+                title={`Run ${langInfo?.label ?? runnableLang.toUpperCase()} (${langInfo?.mode === 'local' ? 'in browser' : 'sandboxed runner'})`}
+                className="inline-flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <Play className="h-3 w-3" />
+                {isRunning ? 'Running…' : 'Run'}
+              </button>
+              <button
+                onClick={() => setShowStdin((s) => !s)}
+                title="Toggle program stdin input"
+                className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  showStdin || stdinText.trim().length > 0
+                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                    : 'border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
+                }`}
+              >
+                <Terminal className="h-3 w-3" /> Stdin
+              </button>
+            </>
           )}
 
           <button
@@ -763,7 +804,10 @@ export default function UniversalFileSurface({
             </button>
           )}
 
-          {!isEditing && (kind === 'json' || kind === 'xml' || kind === 'code') && !(isMarkdown && renderMarkdown) && (
+          {!isEditing &&
+            (kind === 'json' || kind === 'xml' || kind === 'code') &&
+            !(isMarkdown && renderMarkdown) &&
+            !(isWebPreview && showWebPreview) && (
             <button
               onClick={() => setWrapLines((w) => !w)}
               title="Toggle line wrap"
@@ -921,6 +965,13 @@ export default function UniversalFileSurface({
           spellCheck={false}
           className="min-h-[480px] w-full flex-1 resize-none border-0 bg-[#FAFAFA] p-4 font-mono text-xs leading-relaxed text-[#18181B] focus:outline-none"
         />
+      ) : isWebPreview && showWebPreview ? (
+        <iframe
+          title={filename}
+          sandbox="allow-scripts"
+          srcDoc={runnableLang === 'html' ? textContent : buildCssPreviewHtml(textContent)}
+          className="min-h-[480px] w-full flex-1 border-0 bg-white"
+        />
       ) : kind === 'mermaid' ? (
         <div ref={scrollRef} className="flex flex-1 flex-col items-center justify-center overflow-auto bg-white p-6">
           {mermaidError ? (
@@ -991,12 +1042,36 @@ export default function UniversalFileSurface({
         </div>
       )}
 
+      {showStdin && runnableLang && !isWebPreview && (
+        <div className="border-t border-[#E2DFD7] bg-[#F8F7F4] px-3 py-2">
+          <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#52525B]">
+            <span>Program Input (stdin)</span>
+            {stdinText && (
+              <button
+                onClick={() => setStdinText('')}
+                className="cursor-pointer text-[10px] text-[#71717A] hover:text-[#18181B]"
+              >
+                Clear
+              </button>
+            )}
+          </div>
+          <textarea
+            rows={2}
+            value={stdinText}
+            onChange={(e) => setStdinText(e.target.value)}
+            placeholder="Program input (stdin) — e.g. numbers or lines for input() / scanf / cin / Scanner..."
+            className="w-full resize-y rounded border border-[#E2DFD7] bg-white px-2.5 py-1.5 font-mono text-xs text-[#18181B] focus:border-[#2563EB] focus:outline-none"
+          />
+        </div>
+      )}
+
       {runResult && (
         <div className="border-t border-[#E2DFD7] bg-[#18181B] text-zinc-100">
           <div className="flex items-center justify-between border-b border-white/10 px-3 py-1 text-[11px]">
             <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
               <Terminal className="h-3.5 w-3.5" />
-              Output ({runnableLang?.toUpperCase()} · {runResult.durationMs}ms)
+              Output ({langInfo?.label ?? runnableLang?.toUpperCase()}
+              {runResult.runtimeLabel ? ` · ${runResult.runtimeLabel}` : ''} · {runResult.durationMs}ms)
             </span>
             <button
               onClick={() => setRunResult(null)}
