@@ -28,6 +28,7 @@ import {
   Upload,
   Users,
   Video as VideoIcon,
+  X,
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import AttachmentPreview from '../components/AttachmentPreview';
@@ -53,7 +54,9 @@ export default function RoomPage() {
   const wsRef = useRef<WebSocket | null>(null);
 
   const store = useRoomStore();
-  const [drawerTab, setDrawerTab] = useState<'qa' | 'participants' | 'notes' | null>('qa');
+  const [drawerTab, setDrawerTab] = useState<'qa' | 'participants' | 'notes' | null>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 768 ? 'qa' : null
+  );
   const [qaFilter, setQaFilter] = useState<'unanswered' | 'supported' | 'mine'>('unanswered');
   const [questionBody, setQuestionBody] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
@@ -1048,9 +1051,9 @@ export default function RoomPage() {
       {/* Main Workspace + Collapsible Side Drawer */}
       <div className="flex flex-1 overflow-hidden">
         <main className="relative flex-1 overflow-auto p-3 sm:p-5">
-          {/* Compact Editing Toolbar (shown when user has Can Edit) */}
+          {/* Compact Editing Toolbar (scrollable on small phones, crisp on desktop/4K) */}
           {canEdit && (
-            <div className="mb-3 inline-flex items-center gap-1 rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs">
+            <div className="no-scrollbar mb-3 flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs sm:inline-flex">
               {[
                 { id: 'pen', icon: PenTool, label: 'Pen' },
                 { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
@@ -1092,8 +1095,8 @@ export default function RoomPage() {
             </div>
           )}
 
-          {/* 1-4 Panel Collaborative Grid */}
-          <div className="mx-auto max-w-6xl space-y-4 pb-16">
+          {/* 1-4 Panel Collaborative Grid (scales from 320px phone -> 4K/TV) */}
+          <div className="mx-auto max-w-6xl space-y-4 pb-20 3xl:max-w-[1520px] 4xl:max-w-[1840px] 5xl:max-w-[2300px]">
             {isScreenShareActive && (
               lowDataMode && !isCreator ? (
                 <div className="rounded-xl border border-[#15803D]/30 bg-[#F0FDF4] p-4 text-xs text-[#15803D]">
@@ -1166,30 +1169,30 @@ export default function RoomPage() {
             </div>
           )}
 
-          {/* Persistent Student Freedom Pill Bar */}
-          <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 py-1.5 shadow-md">
+          {/* Responsive Student Freedom Bar: Edge-to-edge Thumb Dock on Mobile, Floating Pill on Tablet/Desktop/4K */}
+          <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-around gap-1 border-t border-[#E2DFD7] bg-white/95 px-2 py-2 backdrop-blur-sm lg:inset-x-auto lg:bottom-4 lg:left-1/2 lg:-translate-x-1/2 lg:justify-center lg:gap-1.5 lg:rounded-full lg:border lg:px-3 lg:py-1.5 lg:shadow-md">
             <button
               onClick={() => {
                 store.setTool('ask_pin');
                 setDrawerTab('qa');
               }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white sm:px-3.5"
             >
               <HelpCircle className="h-3.5 w-3.5" /> Ask
             </button>
             <button
               onClick={() => setDrawerTab('notes')}
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium hover:bg-[#F1EFEA] sm:px-3"
             >
-              <StickyNote className="h-3.5 w-3.5" /> My Notes
+              <StickyNote className="h-3.5 w-3.5" /> <span className="hidden xs:inline">Notes</span><span className="hidden md:inline"> (Private)</span>
             </button>
             {!store.followPresenter && (
               <button
                 onClick={() => store.setFollowPresenter(true)}
                 title="Jump back to presenter's live page"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB]"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-[#EFF6FF] px-2.5 py-1.5 text-xs font-medium text-[#2563EB] sm:px-3"
               >
-                <Radio className="h-3.5 w-3.5" /> Back to Live
+                <Radio className="h-3.5 w-3.5" /> Live
               </button>
             )}
             {!canEdit && !isCreator && (
@@ -1198,7 +1201,7 @@ export default function RoomPage() {
                   sendWs({ type: 'REQUEST_EDIT' });
                   store.setBannerNotice('Editing request sent to the creator.');
                 }}
-                className="inline-flex items-center gap-1 rounded-full border border-[#2563EB]/30 bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB]"
+                className="hidden sm:inline-flex min-h-[38px] items-center gap-1 rounded-full border border-[#2563EB]/30 bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB]"
               >
                 Request edit
               </button>
@@ -1206,42 +1209,57 @@ export default function RoomPage() {
             <button
               onClick={() => sendWs({ type: 'SLOW_DOWN' })}
               title="Anonymously signal the host that you need more time"
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium text-[#B45309] hover:bg-[#FFFBEB]"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-medium text-[#B45309] hover:bg-[#FFFBEB] sm:px-3"
             >
-              Need more time
+              <span className="sm:hidden">Slow</span>
+              <span className="hidden sm:inline">Need more time</span>
             </button>
             <button
               onClick={() => navigate(`/export/${roomId}`)}
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium hover:bg-[#F1EFEA] sm:px-3"
             >
-              <Download className="h-3.5 w-3.5" /> Download
+              <Download className="h-3.5 w-3.5" /> <span className="hidden sm:inline">Download</span>
             </button>
           </div>
         </main>
 
-        {/* Right Side Drawer: Q&A / Participants / My Notes */}
+        {/* Responsive Drawer: Slide-Up Bottom Sheet on Mobile (<768px), Right Dock on Tablet/Desktop/4K (>=768px) */}
         {drawerTab && (
-          <aside className="flex w-80 shrink-0 flex-col border-l border-[#E2DFD7] bg-white sm:w-96">
-            <div className="flex border-b border-[#E2DFD7] text-xs font-medium">
-              <button
-                onClick={() => setDrawerTab('qa')}
-                className={`flex-1 py-2.5 ${drawerTab === 'qa' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
-              >
-                <MessageSquare className="mr-1 inline h-3.5 w-3.5" /> Q&amp;A ({store.questions.length})
-              </button>
-              <button
-                onClick={() => setDrawerTab('notes')}
-                className={`flex-1 py-2.5 ${drawerTab === 'notes' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
-              >
-                <FileText className="mr-1 inline h-3.5 w-3.5" /> My Notes
-              </button>
-              <button
-                onClick={() => setDrawerTab('participants')}
-                className={`flex-1 py-2.5 ${drawerTab === 'participants' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
-              >
-                <Users className="mr-1 inline h-3.5 w-3.5" /> People
-              </button>
-            </div>
+          <>
+            <div
+              onClick={() => setDrawerTab(null)}
+              className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            />
+            <aside className="fixed inset-x-0 bottom-0 z-40 flex h-[74dvh] flex-col rounded-t-2xl border-t border-[#E2DFD7] bg-white shadow-2xl lg:static lg:z-auto lg:h-auto lg:w-80 lg:shrink-0 lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none xl:w-96 4xl:w-[420px]">
+              <div className="flex items-center justify-between border-b border-[#E2DFD7] pr-2 text-xs font-medium">
+                <div className="flex flex-1">
+                  <button
+                    onClick={() => setDrawerTab('qa')}
+                    className={`flex-1 py-2.5 ${drawerTab === 'qa' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+                  >
+                    <MessageSquare className="mr-1 inline h-3.5 w-3.5" /> Q&amp;A ({store.questions.length})
+                  </button>
+                  <button
+                    onClick={() => setDrawerTab('notes')}
+                    className={`flex-1 py-2.5 ${drawerTab === 'notes' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+                  >
+                    <FileText className="mr-1 inline h-3.5 w-3.5" /> Notes
+                  </button>
+                  <button
+                    onClick={() => setDrawerTab('participants')}
+                    className={`flex-1 py-2.5 ${drawerTab === 'participants' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+                  >
+                    <Users className="mr-1 inline h-3.5 w-3.5" /> People
+                  </button>
+                </div>
+                <button
+                  onClick={() => setDrawerTab(null)}
+                  title="Close panel"
+                  className="rounded-md p-1.5 text-[#52525B] hover:bg-[#F1EFEA]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
 
             {drawerTab === 'qa' && (
               <div className="flex flex-1 flex-col overflow-hidden p-3">
@@ -1655,6 +1673,7 @@ export default function RoomPage() {
               </div>
             )}
           </aside>
+          </>
         )}
       </div>
     </div>
