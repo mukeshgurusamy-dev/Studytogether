@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import PdfSurface from './PdfSurface';
+import RichMathText from '../components/RichMathText';
 import { canRunFile, runCodeInBrowser, type CodeRunResult } from './code-runner';
 import { useSmoothScrollSync, type ScrollSyncTarget } from '../hooks/useSmoothScrollSync';
 
@@ -53,6 +54,7 @@ type DetectedKind =
   | 'csv'
   | 'json'
   | 'xml'
+  | 'mermaid'
   | 'code'
   | 'binary';
 
@@ -65,6 +67,7 @@ const XLSX_EXT = /\.xlsx$/i;
 const CSV_EXT = /\.(csv|tsv)$/i;
 const JSON_EXT = /\.(json|geojson|har|ipynb)$/i;
 const XML_EXT = /\.(xml|svg|html?|xhtml|plist|rss|atom|xaml)$/i;
+const MERMAID_EXT = /\.(mmd|mermaid)$/i;
 const CODE_EXT =
   /\.(md|markdown|txt|log|ini|env|cfg|conf|toml|ya?ml|js|jsx|mjs|cjs|ts|tsx|py|java|c|h|cpp|cc|hpp|cs|go|rs|rb|php|swift|kt|kts|scala|sql|sh|bash|zsh|ps1|bat|cmd|css|scss|sass|less|r|lua|dart|graphql|gql|dockerfile|gitignore|tex|bib|properties)$/i;
 
@@ -79,6 +82,7 @@ function detectFileKind(filename: string): DetectedKind {
   if (CSV_EXT.test(lower)) return 'csv';
   if (JSON_EXT.test(lower)) return 'json';
   if (XML_EXT.test(lower)) return 'xml';
+  if (MERMAID_EXT.test(lower)) return 'mermaid';
   if (CODE_EXT.test(lower)) return 'code';
   return 'binary';
 }
@@ -225,9 +229,16 @@ export default function UniversalFileSurface({
   };
 
   const [loading, setLoading] = useState(
-    kind === 'docx' || kind === 'xlsx' || kind === 'csv' || kind === 'json' || kind === 'xml' || kind === 'code'
+    kind === 'docx' ||
+      kind === 'xlsx' ||
+      kind === 'csv' ||
+      kind === 'json' ||
+      kind === 'xml' ||
+      kind === 'mermaid' ||
+      kind === 'code'
   );
   const [error, setError] = useState<string | null>(null);
+  const isMarkdown = /\.(md|markdown)$/i.test(filename);
 
   // Original + editable state
   const [originalText, setOriginalText] = useState<string>('');
@@ -235,6 +246,9 @@ export default function UniversalFileSurface({
   const [originalRows, setOriginalRows] = useState<string[][]>([]);
   const [tableRows, setTableRows] = useState<string[][]>([]);
   const [docxHtml, setDocxHtml] = useState<string>('');
+  const [mermaidSvg, setMermaidSvg] = useState<string>('');
+  const [mermaidError, setMermaidError] = useState<string | null>(null);
+  const [renderMarkdown, setRenderMarkdown] = useState(true);
 
   const [isEditing, setIsEditing] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
@@ -267,6 +281,8 @@ export default function UniversalFileSurface({
     setOriginalRows([]);
     setTableRows([]);
     setDocxHtml('');
+    setMermaidSvg('');
+    setMermaidError(null);
     setRunResult(null);
 
     if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'pdf' || kind === 'binary') {
@@ -357,6 +373,31 @@ export default function UniversalFileSurface({
       if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     };
   }, [url, filename, kind]);
+
+  // Lazy-render Mermaid diagram whenever textContent changes
+  useEffect(() => {
+    if (kind !== 'mermaid' || isEditing || !textContent.trim()) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const mermaid = (await import('mermaid')).default;
+        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
+        const renderId = `mmd-${Math.random().toString(36).slice(2, 10)}`;
+        const { svg } = await mermaid.render(renderId, textContent);
+        if (!cancelled) {
+          setMermaidSvg(svg);
+          setMermaidError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setMermaidError(err instanceof Error ? err.message : 'Invalid Mermaid syntax');
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [kind, isEditing, textContent]);
 
   // Apply live remote collaborative edits smoothly when received from host/editors
   useEffect(() => {
@@ -656,7 +697,20 @@ export default function UniversalFileSurface({
             </button>
           )}
 
-          {!isEditing && (kind === 'json' || kind === 'xml' || kind === 'code') && (
+          {!isEditing && isMarkdown && (
+            <button
+              onClick={() => setRenderMarkdown((m) => !m)}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                renderMarkdown
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : 'border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              {renderMarkdown ? 'Raw' : 'Rendered'}
+            </button>
+          )}
+
+          {!isEditing && (kind === 'json' || kind === 'xml' || kind === 'code') && !(isMarkdown && renderMarkdown) && (
             <button
               onClick={() => setWrapLines((w) => !w)}
               title="Toggle line wrap"
@@ -814,6 +868,61 @@ export default function UniversalFileSurface({
           spellCheck={false}
           className="min-h-[480px] w-full flex-1 resize-none border-0 bg-[#FAFAFA] p-4 font-mono text-xs leading-relaxed text-[#18181B] focus:outline-none"
         />
+      ) : kind === 'mermaid' ? (
+        <div ref={scrollRef} className="flex flex-1 flex-col items-center justify-center overflow-auto bg-white p-6">
+          {mermaidError ? (
+            <div className="max-w-md rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+              {mermaidError}
+            </div>
+          ) : mermaidSvg ? (
+            <div
+              className="max-w-full overflow-auto"
+              dangerouslySetInnerHTML={{ __html: mermaidSvg }}
+            />
+          ) : (
+            <p className="text-xs text-[#52525B]">Rendering Mermaid diagram…</p>
+          )}
+        </div>
+      ) : isMarkdown && renderMarkdown ? (
+        <div ref={scrollRef} className="flex-1 space-y-2 overflow-auto bg-white p-5 text-sm leading-relaxed text-[#18181B]">
+          {textContent.split('\n').map((line, i) => {
+            if (line.startsWith('### ')) {
+              return (
+                <h3 key={i} className="font-display pt-2 text-base font-bold text-[#18181B]">
+                  <RichMathText text={line.slice(4)} />
+                </h3>
+              );
+            }
+            if (line.startsWith('## ')) {
+              return (
+                <h2 key={i} className="font-display pt-2 text-lg font-bold text-[#18181B]">
+                  <RichMathText text={line.slice(3)} />
+                </h2>
+              );
+            }
+            if (line.startsWith('# ')) {
+              return (
+                <h1 key={i} className="font-display pt-1 text-xl font-bold text-[#18181B]">
+                  <RichMathText text={line.slice(2)} />
+                </h1>
+              );
+            }
+            if (line.startsWith('- ') || line.startsWith('* ')) {
+              return (
+                <div key={i} className="flex gap-2 pl-2">
+                  <span>•</span>
+                  <RichMathText text={line.slice(2)} />
+                </div>
+              );
+            }
+            if (!line.trim()) return <div key={i} className="h-2" />;
+            return (
+              <p key={i}>
+                <RichMathText text={line} />
+              </p>
+            );
+          })}
+        </div>
       ) : (
         <div ref={scrollRef} className="flex-1 overflow-auto bg-[#FAFAFA] p-3 font-mono text-xs leading-relaxed text-[#18181B]">
           {textContent.split('\n').map((line, i) => (

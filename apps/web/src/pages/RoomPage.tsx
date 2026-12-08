@@ -43,6 +43,7 @@ import ConceptPollPanel, { type ConceptPollItem } from '../components/ConceptPol
 import FocusPomodoroBar, { formatTimerClock, type SyncedTimerState } from '../components/FocusPomodoroBar';
 import NotificationToasts, { playNotificationChime, type RoomToast } from '../components/NotificationToasts';
 import PanelGrid from '../components/PanelGrid';
+import RichMathText from '../components/RichMathText';
 import { focusAudio, type FocusNoiseKind } from '../lib/focus-audio';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
 import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
@@ -1947,7 +1948,9 @@ export default function RoomPage() {
                             )}
                           </div>
                         </div>
-                        <p className="mt-1.5 text-sm text-[#18181B]">{q.body}</p>
+                        <p className="mt-1.5 text-sm text-[#18181B]">
+                          <RichMathText text={q.body} />
+                        </p>
                         {q.attachment_r2_key && (
                           <AttachmentPreview roomId={roomId} r2Key={q.attachment_r2_key} />
                         )}
@@ -1986,7 +1989,8 @@ export default function RoomPage() {
                             {qReplies.map((r) => (
                               <div key={r.id} className="text-[#52525B]">
                                 <p>
-                                  <strong className="text-[#18181B]">{r.author_display}:</strong> {r.body}
+                                  <strong className="text-[#18181B]">{r.author_display}:</strong>{' '}
+                                  <RichMathText text={r.body} />
                                 </p>
                                 {r.attachment_r2_key && (
                                   <AttachmentPreview roomId={roomId} r2Key={r.attachment_r2_key} />
