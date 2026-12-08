@@ -26,7 +26,46 @@ export class RoomDO extends DurableObject<Env> {
     this.sql = ctx.storage.sql;
     ctx.blockConcurrencyWhile(async () => {
       this.initSchema();
+      this.hydrateEphemeralState();
     });
+  }
+
+  private loadJsonMeta<T>(key: string, fallback: T): T {
+    const raw = this.getMeta(key);
+    if (!raw) return fallback;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+
+  private saveJsonMeta(key: string, value: unknown) {
+    this.setMeta(key, JSON.stringify(value));
+  }
+
+  private hydrateEphemeralState() {
+    this.slowDownSet = new Set(this.loadJsonMeta<string[]>('state:slowDown', []));
+    this.speakingQueue = this.loadJsonMeta<
+      Array<{ participantId: string; displayName: string; skipped: boolean }>
+    >('state:speakingQueue', []);
+    this.mutedSenders = new Set(this.loadJsonMeta<string[]>('state:mutedSenders', []));
+    const flagsObj = this.loadJsonMeta<Record<string, string[]>>('state:questionFlags', {});
+    this.questionFlags = new Map(
+      Object.entries(flagsObj).map(([k, arr]) => [k, new Set(arr)])
+    );
+    const heatObj = this.loadJsonMeta<Record<string, string[]>>('state:bookmarkHeat', {});
+    this.bookmarkHeat = new Map(
+      Object.entries(heatObj).map(([k, arr]) => [k, new Set(arr)])
+    );
+  }
+
+  private persistMapOfSets(key: string, map: Map<string, Set<string>>) {
+    const obj: Record<string, string[]> = {};
+    for (const [k, s] of map.entries()) {
+      obj[k] = Array.from(s);
+    }
+    this.saveJsonMeta(key, obj);
   }
 
   private initSchema() {
@@ -1062,12 +1101,14 @@ export class RoomDO extends DurableObject<Env> {
       }
       case 'SLOW_DOWN': {
         this.slowDownSet.add(sender.id);
+        this.saveJsonMeta('state:slowDown', Array.from(this.slowDownSet));
         this.broadcastAdmitted({ type: 'SLOW_DOWN_COUNT', count: this.slowDownSet.size });
         break;
       }
       case 'SLOW_DOWN_CLEAR': {
         if (sender.role !== 'creator') return;
         this.slowDownSet.clear();
+        this.saveJsonMeta('state:slowDown', []);
         this.broadcastAdmitted({ type: 'SLOW_DOWN_COUNT', count: 0 });
         break;
       }
@@ -1086,12 +1127,14 @@ export class RoomDO extends DurableObject<Env> {
             displayName: attachment.displayName,
             skipped: false,
           });
+          this.saveJsonMeta('state:speakingQueue', this.speakingQueue);
           this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
         }
         break;
       }
       case 'VOICE_QUEUE_LEAVE': {
         this.speakingQueue = this.speakingQueue.filter((q) => q.participantId !== sender.id);
+        this.saveJsonMeta('state:speakingQueue', this.speakingQueue);
         this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
         break;
       }
@@ -1100,6 +1143,7 @@ export class RoomDO extends DurableObject<Env> {
         this.speakingQueue = this.speakingQueue.map((q) =>
           q.participantId === msg.participantId ? { ...q, skipped: true } : q
         );
+        this.saveJsonMeta('state:speakingQueue', this.speakingQueue);
         this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
         break;
       }
@@ -1110,6 +1154,7 @@ export class RoomDO extends DurableObject<Env> {
           this.questionFlags.set(msg.questionId, set);
         }
         set.add(sender.id);
+        this.persistMapOfSets('state:questionFlags', this.questionFlags);
         this.broadcastAdmitted({
           type: 'QUESTION_FLAGGED',
           questionId: msg.questionId,
@@ -1123,8 +1168,9 @@ export class RoomDO extends DurableObject<Env> {
           .exec<{ author_id: string }>('SELECT author_id FROM questions WHERE id = ?', msg.questionId)
           .toArray();
         if (row.length > 0 && row[0].author_id !== sender.id) {
-          // Mutes the anonymous author in DO memory without ever unmasking identity
+          // Mutes the anonymous author in DO storage without ever unmasking identity
           this.mutedSenders.add(row[0].author_id);
+          this.saveJsonMeta('state:mutedSenders', Array.from(this.mutedSenders));
           ws.send(
             JSON.stringify({
               type: 'BANNER_NOTICE',
@@ -1149,6 +1195,7 @@ export class RoomDO extends DurableObject<Env> {
           this.bookmarkHeat.set(key, set);
         }
         set.add(sender.id);
+        this.persistMapOfSets('state:bookmarkHeat', this.bookmarkHeat);
         const heatmap: Record<string, number> = {};
         for (const [k, s] of this.bookmarkHeat.entries()) {
           if (s.size >= 2) heatmap[k] = s.size;
