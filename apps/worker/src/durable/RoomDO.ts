@@ -655,6 +655,61 @@ export class RoomDO extends DurableObject<Env> {
         }
         break;
       }
+      case 'OP_MOVE': {
+        if (!sender.can_edit) return;
+        const rows = this.sql
+          .exec<{ kind: string; payload_json: string }>(
+            'SELECT kind, payload_json FROM operations WHERE op_id = ? AND undone = 0 LIMIT 1',
+            msg.opId
+          )
+          .toArray();
+        if (rows.length === 0) return;
+        const row = rows[0];
+        const clamp = (v: number) => Math.min(1, Math.max(0, v));
+        let payload: any;
+        try {
+          payload = JSON.parse(row.payload_json);
+        } catch {
+          return;
+        }
+        if ((row.kind === 'stroke' || row.kind === 'highlighter') && Array.isArray(payload?.points)) {
+          payload = {
+            ...payload,
+            points: payload.points.map((pt: number[]) => [
+              clamp((pt[0] ?? 0) + msg.dx),
+              clamp((pt[1] ?? 0) + msg.dy),
+              pt[2] ?? 0.5,
+            ]),
+          };
+        } else if (row.kind === 'shape' && typeof payload?.x1 === 'number') {
+          payload = {
+            ...payload,
+            x1: clamp(payload.x1 + msg.dx),
+            y1: clamp(payload.y1 + msg.dy),
+            x2: clamp(payload.x2 + msg.dx),
+            y2: clamp(payload.y2 + msg.dy),
+          };
+        } else if (row.kind === 'text' && typeof payload?.x === 'number') {
+          payload = {
+            ...payload,
+            x: clamp(payload.x + msg.dx),
+            y: clamp(payload.y + msg.dy),
+          };
+        } else {
+          return;
+        }
+        this.sql.exec(
+          'UPDATE operations SET payload_json = ? WHERE op_id = ?',
+          JSON.stringify(payload),
+          msg.opId
+        );
+        this.broadcastAdmitted({
+          type: 'OP_MOVED',
+          opId: msg.opId,
+          payload,
+        });
+        break;
+      }
       case 'CURSOR_MOVE': {
         if (!sender.can_edit && !msg.isLaser) return;
         this.broadcastAdmitted(

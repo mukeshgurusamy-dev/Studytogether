@@ -25,6 +25,7 @@ interface PanelGridProps {
     kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase';
     payload: unknown;
   }) => void;
+  onMoveOp?: (opId: string, dx: number, dy: number) => void;
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;
   onAskPin: (docId: string, docVersion: number, page: number, x: number, y: number) => void;
   renderMediaPanel?: (panel: PanelConfig, doc: RoomDocument) => React.ReactNode;
@@ -42,6 +43,7 @@ export default function PanelGrid({
   onToggleFocus,
   onChangePanelDoc,
   onCommitOp,
+  onMoveOp,
   onCursorMove,
   onAskPin,
   renderMediaPanel,
@@ -163,6 +165,7 @@ export default function PanelGrid({
                       page={panel.page}
                       canEdit={canEdit}
                       onCommitOp={onCommitOp}
+                      onMoveOp={onMoveOp}
                       onCursorMove={(x, y, isLaser) =>
                         onCursorMove(doc.id, panel.page, x, y, isLaser)
                       }

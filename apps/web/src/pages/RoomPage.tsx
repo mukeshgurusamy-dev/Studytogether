@@ -16,6 +16,7 @@ import {
   MessageSquare,
   Monitor,
   MoreHorizontal,
+  MousePointer2,
   PenTool,
   Plus,
   Radio,
@@ -179,6 +180,9 @@ export default function RoomPage() {
             break;
           case 'OP_UNDONE':
             s.markOpUndone(msg.opId);
+            break;
+          case 'OP_MOVED':
+            s.updateOperationPayload(msg.opId, msg.payload);
             break;
           case 'CURSOR_BROADCAST':
             setRemoteCursors((prev) => ({
@@ -1055,6 +1059,7 @@ export default function RoomPage() {
           {canEdit && (
             <div className="no-scrollbar mb-3 flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs sm:inline-flex">
               {[
+                { id: 'select', icon: MousePointer2, label: 'Select & Move (Drag objects)' },
                 { id: 'pen', icon: PenTool, label: 'Pen' },
                 { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
                 { id: 'arrow', icon: ArrowUpRight, label: 'Arrow' },
@@ -1067,8 +1072,8 @@ export default function RoomPage() {
                   key={t.id}
                   onClick={() => store.setTool(t.id as any)}
                   title={t.label}
-                  className={`rounded-md p-2 text-xs ${
-                    store.tool === t.id ? 'bg-[#EFF6FF] text-[#2563EB]' : 'text-[#52525B]'
+                  className={`cursor-pointer rounded-md p-2 text-xs ${
+                    store.tool === t.id ? 'bg-[#EFF6FF] text-[#2563EB]' : 'text-[#52525B] hover:bg-[#F1EFEA]'
                   }`}
                 >
                   <t.icon className="h-4 w-4" />
@@ -1129,6 +1134,7 @@ export default function RoomPage() {
               onToggleFocus={setFocusedPanelId}
               onChangePanelDoc={handleChangePanelDoc}
               onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
+              onMoveOp={(opId, dx, dy) => sendWs({ type: 'OP_MOVE', opId, dx, dy })}
               onCursorMove={(docId, page, x, y, isLaser) =>
                 sendWs({ type: 'CURSOR_MOVE', docId, page, x, y, isLaser })
               }

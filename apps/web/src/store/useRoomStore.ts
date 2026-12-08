@@ -92,6 +92,7 @@ interface RoomStoreState {
   setBannerNotice: (msg: string | null) => void;
   hydrateRoomState: (state: any) => void;
   addOperation: (op: RoomOperation) => void;
+  updateOperationPayload: (opId: string, payload: unknown) => void;
   markOpUndone: (opId: string) => void;
   updatePermission: (participantId: string, canEdit: boolean) => void;
   setParticipants: (participants: RoomParticipant[]) => void;
@@ -159,6 +160,12 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       if (state.operations.some((o) => o.opId === op.opId)) return state;
       return { operations: [...state.operations, op], connectionState: 'saved' };
     }),
+
+  updateOperationPayload: (opId, payload) =>
+    set((state) => ({
+      operations: state.operations.map((o) => (o.opId === opId ? { ...o, payload } : o)),
+      connectionState: 'saved',
+    })),
 
   markOpUndone: (opId) =>
     set((state) => ({
