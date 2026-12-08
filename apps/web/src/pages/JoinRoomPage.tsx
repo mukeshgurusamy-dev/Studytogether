@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Clock, Lock, ShieldAlert } from 'lucide-react';
 import { api } from '../lib/api';
@@ -16,6 +16,17 @@ export default function JoinRoomPage() {
   const [passcode, setPasscode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const wsRef = useRef<WebSocket | null>(null);
+  const reconnectTimerRef = useRef<number | undefined>(undefined);
+  const unmountedRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      unmountedRef.current = true;
+      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
+      wsRef.current?.close();
+    };
+  }, []);
 
   useEffect(() => {
     api.api.rooms[':roomId'].$get({ param: { roomId } }).then(async (res: Response) => {
@@ -45,19 +56,34 @@ export default function JoinRoomPage() {
     }
 
     setWaiting(true);
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/rooms/${roomId}`);
-    ws.onmessage = (ev) => {
-      const msg = JSON.parse(ev.data);
-      if (msg.type === 'ROOM_STATE') {
-        ws.close();
-        navigate(`/room/${roomId}`);
-      } else if (msg.type === 'ADMISSION_DECLINED') {
-        ws.close();
-        setWaiting(false);
-        setError('The creator declined your entry request.');
-      }
+    const connectWaitingWs = () => {
+      if (unmountedRef.current) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/rooms/${roomId}`);
+      wsRef.current = ws;
+      let resolved = false;
+
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'ROOM_STATE') {
+          resolved = true;
+          ws.close();
+          navigate(`/room/${roomId}`);
+        } else if (msg.type === 'ADMISSION_DECLINED') {
+          resolved = true;
+          ws.close();
+          setWaiting(false);
+          setError('The creator declined your entry request.');
+        }
+      };
+
+      ws.onclose = () => {
+        if (!resolved && !unmountedRef.current) {
+          reconnectTimerRef.current = window.setTimeout(connectWaitingWs, 2000);
+        }
+      };
     };
+    connectWaitingWs();
   };
 
   return (
@@ -118,7 +144,7 @@ export default function JoinRoomPage() {
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#52525B]" />
               <span>
                 Sessions may be recorded. You can ask questions, take private notes, and download
-                session materials up to your departure (retained for 7 days).
+                session materials up to your departure (retained for 72 hours (3 days)).
               </span>
             </div>
 
