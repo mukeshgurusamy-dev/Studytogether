@@ -130,7 +130,10 @@ export class SessionRecorder {
     if (!this.active || !this.stream) return;
     const mimeType = pickSupportedMimeType();
     const recorder = mimeType
-      ? new MediaRecorder(this.stream, { mimeType, videoBitsPerSecond: 1_500_000 })
+      ? new MediaRecorder(this.stream, {
+          mimeType,
+          videoBitsPerSecond: ROOM_LIMITS.SCREEN_RECORDING_BPS,
+        })
       : new MediaRecorder(this.stream);
     this.recorder = recorder;
 

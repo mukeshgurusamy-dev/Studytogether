@@ -277,14 +277,41 @@ const routes = app
     const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
     if (participant.roomId !== roomId) return c.json({ error: 'Forbidden' }, 403);
 
+    const contentLength = Number(c.req.header('Content-Length') ?? '0');
+    try {
+      const quotaRow = await c.env.DB.prepare(
+        "SELECT total_bytes FROM storage_quota WHERE id = 'global'"
+      ).first<{ total_bytes: number }>();
+      const currentBytes = quotaRow?.total_bytes ?? 0;
+      if (currentBytes + contentLength > ROOM_LIMITS.MAX_GLOBAL_R2_BYTES) {
+        return c.json(
+          { error: 'Free-tier storage limit (9.0 GB) reached. Download existing classes first.' },
+          507
+        );
+      }
+    } catch {
+      // Table may not be migrated yet in isolated test envs
+    }
+
     const kind = c.req.query('kind') ?? 'pdf';
     const filename = c.req.query('filename') ?? 'file';
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
     const r2Key = `rooms/${roomId}/${kind}/${crypto.randomUUID()}-${safeName}`;
 
-    await c.env.MEDIA_BUCKET.put(r2Key, c.req.raw.body, {
+    const putRes = await c.env.MEDIA_BUCKET.put(r2Key, c.req.raw.body, {
       httpMetadata: { contentType: c.req.header('Content-Type') ?? 'application/octet-stream' },
     });
+
+    try {
+      const written = putRes?.size ?? contentLength;
+      await c.env.DB.prepare(
+        "INSERT INTO storage_quota (id, total_bytes, updated_at) VALUES ('global', ?, ?) ON CONFLICT(id) DO UPDATE SET total_bytes = total_bytes + excluded.total_bytes, updated_at = excluded.updated_at"
+      )
+        .bind(written, Date.now())
+        .run();
+    } catch {
+      // Ignore quota update failure if table missing
+    }
 
     return c.json({ r2Key }, 201);
   })

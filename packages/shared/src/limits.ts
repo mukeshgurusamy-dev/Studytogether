@@ -10,7 +10,9 @@ export const ROOM_LIMITS = {
   MAX_VIDEO_BYTES: 50 * 1024 * 1024, // 50 MB
   MAX_OTHER_BYTES: 25 * 1024 * 1024, // 25 MB
   MAX_RECORDING_MINUTES: 60,
-  RETENTION_DAYS: 7,
+  SCREEN_RECORDING_BPS: 450_000, // 450 kbps keeps text crisp & stretches 10GB R2 to ~50+ hrs
+  MAX_GLOBAL_R2_BYTES: 9 * 1024 * 1024 * 1024, // 9.0 GB hard cap under 10 GB R2 free tier
+  RETENTION_DAYS: 3, // 72-hour auto-expiry to protect ₹0 budget
   PASSCODE_LENGTH: 6,
   CURSOR_THROTTLE_MS: 40,
 } as const;

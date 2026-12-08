@@ -23,3 +23,9 @@ export const rooms = sqliteTable('rooms', {
   retentionExpiresAt: integer('retention_expires_at').notNull(),
   createdAt: integer('created_at').notNull(),
 });
+
+export const storageQuota = sqliteTable('storage_quota', {
+  id: text('id').primaryKey(),
+  totalBytes: integer('total_bytes').notNull().default(0),
+  updatedAt: integer('updated_at').notNull(),
+});
