@@ -75,9 +75,12 @@ export default function ExportPage() {
         {snapshot && (
           <div className="mt-6 space-y-4">
             <div className="rounded-lg bg-[#F1EFEA] p-3.5 text-xs text-[#52525B]">
-              Snapshot captured at sequence <strong>#{snapshot.snapshotSeq}</strong>. Includes{' '}
-              {snapshot.documents.length} document(s), {snapshot.questions.length} question(s), and
-              your private My Notes. Retained for 7 days.
+              Snapshot captured at sequence <strong>#{snapshot.snapshotSeq}</strong>. Download All
+              packages everything cleanly: readable <strong>00-START-HERE.html</strong>, annotated
+              PDFs &amp; whiteboard, {snapshot.documents.length} shared file(s)/images/videos,{' '}
+              {snapshot.recordingChunks.length} screen-share recording segment(s) with audio,{' '}
+              {snapshot.questions.length} Q&amp;A thread(s) with file attachments, and your private
+              My Notes. Retained for 7 days.
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

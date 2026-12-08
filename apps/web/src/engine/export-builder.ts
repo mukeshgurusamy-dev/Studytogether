@@ -32,6 +32,7 @@ export interface ExportSnapshot {
     author_display: string;
     is_anonymous: number;
     body: string;
+    attachment_r2_key?: string | null;
     resolution_status: string;
     supporter_count: number;
     video_timestamp: number | null;
@@ -41,6 +42,7 @@ export interface ExportSnapshot {
     question_id: string;
     author_display: string;
     body: string;
+    attachment_r2_key?: string | null;
   }>;
   recordingChunks: Array<{
     chunk_index: number;
@@ -232,21 +234,168 @@ export async function buildAnnotatedNotesPdf(
   return outPdf.save();
 }
 
+function cleanFilename(r2Key: string, fallback: string): string {
+  const raw = r2Key.split('/').pop() ?? fallback;
+  return raw.replace(/^[0-9a-f-]{36}-/i, '');
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function buildReadableIndexHtml(snapshot: ExportSnapshot): string {
+  const qaHtml = snapshot.questions
+    .map((q) => {
+      const replies = snapshot.replies
+        .filter((r) => r.question_id === q.id)
+        .map(
+          (r) =>
+            `<li><strong>${escapeHtml(r.author_display)}:</strong> ${escapeHtml(r.body)}${
+              r.attachment_r2_key
+                ? ` <em>(Attachment: 04-qa-attachments/${escapeHtml(cleanFilename(r.attachment_r2_key, 'file'))})</em>`
+                : ''
+            }</li>`
+        )
+        .join('');
+      return `
+        <div class="qa">
+          <div class="meta"><strong>${escapeHtml(q.author_display)}</strong> · Page ${q.page} · Status: ${escapeHtml(q.resolution_status)} · +${q.supporter_count}</div>
+          <p>${escapeHtml(q.body)}</p>
+          ${
+            q.attachment_r2_key
+              ? `<p class="att">Attachment: <code>04-qa-attachments/${escapeHtml(cleanFilename(q.attachment_r2_key, 'file'))}</code></p>`
+              : ''
+          }
+          ${replies ? `<ul>${replies}</ul>` : ''}
+        </div>`;
+    })
+    .join('');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(snapshot.roomTitle)} — StudyTogether Export</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 820px; margin: 40px auto; padding: 0 20px; color: #18181b; background: #f8f7f4; }
+  h1, h2 { margin-bottom: 8px; }
+  .card, .qa { background: #fff; border: 1px solid #e2dfd7; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
+  .meta { font-size: 12px; color: #52525b; margin-bottom: 6px; }
+  .att { font-size: 12px; color: #2563eb; }
+</style>
+</head>
+<body>
+  <h1>${escapeHtml(snapshot.roomTitle)}</h1>
+  <p class="meta">StudyTogether Complete Session Package · Snapshot seq #${snapshot.snapshotSeq}</p>
+  <div class="card">
+    <h2>Folder Guide</h2>
+    <ul>
+      <li><strong>01-annotated-notes-and-qa.pdf</strong> — Whiteboard, PDFs, ink drawings, shapes, text, and Q&amp;A</li>
+      <li><strong>02-images/</strong> — All uploaded session images</li>
+      <li><strong>03-videos-and-screenshares/</strong> — Uploaded videos and recorded screen shares (with audio)</li>
+      <li><strong>04-qa-attachments/</strong> — Every image, audio, video, or file attached to Q&amp;A &amp; replies</li>
+      <li><strong>05-shared-files-others/</strong> — All other files shared in the classroom</li>
+      <li><strong>06-my-private-notes-and-bookmarks.md</strong> — Your private notes and saved moments</li>
+    </ul>
+  </div>
+  <h2>Questions &amp; Answers (${snapshot.questions.length})</h2>
+  ${qaHtml || '<p>No questions recorded in this snapshot.</p>'}
+</body>
+</html>`;
+}
+
 export async function buildFullZipPackage(
   roomId: string,
   snapshot: ExportSnapshot
 ): Promise<Blob> {
-  const [{ default: JSZip }, pdfBytes, privateNotes, bookmarks] = await Promise.all([
-    import('jszip'),
+  const [{ downloadZip }, pdfBytes, privateNotes, bookmarks] = await Promise.all([
+    import('client-zip'),
     buildAnnotatedNotesPdf(roomId, snapshot),
     getPrivateNotesForRoom(roomId),
     getBookmarksForRoom(roomId),
   ]);
 
-  const zip = new JSZip();
-  zip.file('session-notes-and-qa.pdf', pdfBytes);
-  zip.file('questions-and-answers.json', JSON.stringify(snapshot.questions, null, 2));
+  const entries: Array<{ name: string; input: Blob | Uint8Array | string | Response }> = [
+    { name: '00-START-HERE.html', input: buildReadableIndexHtml(snapshot) },
+    { name: '01-annotated-notes-and-qa.pdf', input: pdfBytes },
+  ];
 
+  const fetchMedia = async (r2Key: string): Promise<Response | null> => {
+    try {
+      const res = await fetch(`/api/rooms/${roomId}/media?key=${encodeURIComponent(r2Key)}`, {
+        credentials: 'include',
+      });
+      return res.ok ? res : null;
+    } catch {
+      return null;
+    }
+  };
+
+  // 02-images, 03-videos, 05-shared-files-others
+  for (const doc of snapshot.documents) {
+    if (!doc.r2_key) continue;
+    if (doc.kind === 'image') {
+      const res = await fetchMedia(doc.r2_key);
+      if (res) {
+        entries.push({
+          name: `02-images/slot-${doc.slot_index}-v${doc.version}-${cleanFilename(doc.r2_key, doc.title)}`,
+          input: res,
+        });
+      }
+    } else if (doc.kind === 'video') {
+      const res = await fetchMedia(doc.r2_key);
+      if (res) {
+        entries.push({
+          name: `03-videos-and-screenshares/video-${cleanFilename(doc.r2_key, doc.title)}`,
+          input: res,
+        });
+      }
+    } else if (doc.kind === 'other') {
+      const res = await fetchMedia(doc.r2_key);
+      if (res) {
+        entries.push({
+          name: `05-shared-files-others/${cleanFilename(doc.r2_key, doc.title)}`,
+          input: res,
+        });
+      }
+    }
+  }
+
+  // 03-videos-and-screenshares: recorded screen-share chunks (with audio)
+  for (const chunk of snapshot.recordingChunks) {
+    const res = await fetchMedia(chunk.r2_key);
+    if (res) {
+      entries.push({
+        name: `03-videos-and-screenshares/screenshare-part-${String(chunk.chunk_index + 1).padStart(3, '0')}.webm`,
+        input: res,
+      });
+    }
+  }
+
+  // 04-qa-attachments: every file attached to questions & replies
+  const seenKeys = new Set<string>();
+  const allAttachmentKeys = [
+    ...snapshot.questions.map((q) => q.attachment_r2_key),
+    ...snapshot.replies.map((r) => r.attachment_r2_key),
+  ].filter((k): k is string => Boolean(k));
+
+  for (const key of allAttachmentKeys) {
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const res = await fetchMedia(key);
+    if (res) {
+      entries.push({
+        name: `04-qa-attachments/${cleanFilename(key, 'attachment')}`,
+        input: res,
+      });
+    }
+  }
+
+  // 06-my-private-notes-and-bookmarks.md
   if (privateNotes.length > 0 || bookmarks.length > 0) {
     const notesMd = privateNotes
       .map((n) => `## ${n.docId} (Page ${n.page})\n\n${n.text}\n`)
@@ -256,8 +405,11 @@ export async function buildFullZipPackage(
         ? `\n\n## Saved Moments (Bookmarks)\n` +
           bookmarks.map((b) => `- **${b.docTitle}** (Page ${b.page}): ${b.label}`).join('\n')
         : '';
-    zip.file('my-private-notes.md', notesMd + bmMd);
+    entries.push({
+      name: '06-my-private-notes-and-bookmarks.md',
+      input: notesMd + bmMd,
+    });
   }
 
-  return zip.generateAsync({ type: 'blob' });
+  return downloadZip(entries).blob();
 }
