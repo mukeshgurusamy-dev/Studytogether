@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import type { DocumentKind, PanelConfig, ResolutionStatus } from '@studytogether/shared';
 
 export type DrawingTool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'arrow' | 'rect' | 'laser' | 'ask_pin';
+export type BoardTheme = 'paper' | 'dark';
+export type BoardTemplate = 'blank' | 'dot' | 'grid' | 'ruled' | 'cornell';
 
 export interface RoomParticipant {
   id: string;
@@ -93,6 +95,8 @@ interface RoomStoreState {
   tool: DrawingTool;
   color: string;
   strokeSize: number;
+  boardTheme: BoardTheme;
+  boardTemplate: BoardTemplate;
   connectionState: 'connecting' | 'saved' | 'saving' | 'reconnecting' | 'ended';
   followPresenter: boolean;
   activeDocId: string;
@@ -117,6 +121,8 @@ interface RoomStoreState {
   setTool: (tool: DrawingTool) => void;
   setColor: (color: string) => void;
   setStrokeSize: (size: number) => void;
+  setBoardTheme: (theme: BoardTheme) => void;
+  setBoardTemplate: (template: BoardTemplate) => void;
   setConnectionState: (s: RoomStoreState['connectionState']) => void;
   setFollowPresenter: (follow: boolean) => void;
   setActiveView: (docId: string, page: number) => void;
@@ -147,6 +153,8 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   tool: 'pen',
   color: '#18181B',
   strokeSize: 4,
+  boardTheme: 'paper',
+  boardTemplate: 'blank',
   connectionState: 'connecting',
   followPresenter: true,
   activeDocId: 'wb-default',
@@ -171,6 +179,8 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setTool: (tool) => set({ tool }),
   setColor: (color) => set({ color }),
   setStrokeSize: (strokeSize) => set({ strokeSize }),
+  setBoardTheme: (boardTheme) => set({ boardTheme }),
+  setBoardTemplate: (boardTemplate) => set({ boardTemplate }),
   setConnectionState: (connectionState) => set({ connectionState }),
   setFollowPresenter: (followPresenter) =>
     set((state) => {

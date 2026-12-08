@@ -72,6 +72,7 @@ export default function AnnotationCanvas({
   const operations = useRoomStore((s) => s.operations);
   const questions = useRoomStore((s) => s.questions);
   const activeTool = useRoomStore((s) => s.tool);
+  const boardTheme = useRoomStore((s) => s.boardTheme);
   const [sizeVersion, setSizeVersion] = useState(0);
 
   // Keep static & active canvases 1:1 pixel-exact whenever container resizes (e.g. image/PDF load)
@@ -143,6 +144,10 @@ export default function AnnotationCanvas({
       }
     }
 
+    const isDarkWb = boardTheme === 'dark' && docId.startsWith('wb-');
+    const adaptColor = (c: string) =>
+      isDarkWb && c.toUpperCase() === '#18181B' ? '#F4F4F5' : c;
+
     for (const op of pageOps) {
       if (op.kind === 'erase' || erasedIds.has(op.opId)) continue;
       opMap.set(op.opId, op);
@@ -153,7 +158,7 @@ export default function AnnotationCanvas({
           p.points,
           rect.width,
           rect.height,
-          p.color,
+          adaptColor(p.color),
           p.size,
           op.kind === 'highlighter'
         );
@@ -180,7 +185,7 @@ export default function AnnotationCanvas({
         const x2 = s.x2 * rect.width;
         const y2 = s.y2 * rect.height;
         ctx.save();
-        ctx.strokeStyle = s.color;
+        ctx.strokeStyle = adaptColor(s.color);
         ctx.lineWidth = s.size;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -216,7 +221,7 @@ export default function AnnotationCanvas({
         const px = t.x * rect.width;
         const py = t.y * rect.height;
         ctx.save();
-        ctx.fillStyle = t.color;
+        ctx.fillStyle = adaptColor(t.color);
         ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
         ctx.fillText(t.text, px, py);
         ctx.restore();
@@ -231,7 +236,7 @@ export default function AnnotationCanvas({
     }
     rbushRef.current = tree;
     pageOpsMapRef.current = opMap;
-  }, [pageOps, docId, docVersion, page, sizeVersion]);
+  }, [pageOps, docId, docVersion, page, sizeVersion, boardTheme]);
 
   // Active 120Hz pointer loop
   useEffect(() => {
@@ -378,6 +383,10 @@ export default function AnnotationCanvas({
         }
       }
 
+      const { color, strokeSize, tool, boardTheme: curBoardTheme } = useRoomStore.getState();
+      const liveDark = curBoardTheme === 'dark' && docId.startsWith('wb-');
+      const liveColor = liveDark && color.toUpperCase() === '#18181B' ? '#F4F4F5' : color;
+
       if (draggingOpRef.current) {
         const drag = draggingOpRef.current;
         const { op, bbox, dx, dy } = drag;
@@ -457,24 +466,22 @@ export default function AnnotationCanvas({
         }
         ctx.restore();
       } else if (isDrawingRef.current && currentPointsRef.current.length > 0) {
-        const { color, strokeSize, tool } = useRoomStore.getState();
         renderNormalizedStrokeToCanvas(
           ctx,
           currentPointsRef.current,
           r.width,
           r.height,
-          color,
+          liveColor,
           strokeSize,
           tool === 'highlighter'
         );
       } else if (isDrawingRef.current && shapeStartRef.current && shapeEndRef.current) {
-        const { color, strokeSize, tool } = useRoomStore.getState();
         const x1 = shapeStartRef.current.x * r.width;
         const y1 = shapeStartRef.current.y * r.height;
         const x2 = shapeEndRef.current.x * r.width;
         const y2 = shapeEndRef.current.y * r.height;
         ctx.save();
-        ctx.strokeStyle = color;
+        ctx.strokeStyle = liveColor;
         ctx.lineWidth = strokeSize;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';

@@ -7,7 +7,44 @@ import ImageSurface from '../engine/ImageSurface';
 import PdfSurface from '../engine/PdfSurface';
 import UniversalFileSurface from '../engine/UniversalFileSurface';
 import { useSmoothScrollSync } from '../hooks/useSmoothScrollSync';
-import type { DocContentEdit, PresenterScrollState, RoomDocument } from '../store/useRoomStore';
+import {
+  useRoomStore,
+  type BoardTemplate,
+  type BoardTheme,
+  type DocContentEdit,
+  type PresenterScrollState,
+  type RoomDocument,
+} from '../store/useRoomStore';
+
+function getWhiteboardSurfaceStyle(theme: BoardTheme, template: BoardTemplate): React.CSSProperties {
+  const isDark = theme === 'dark';
+  const bg = isDark ? '#141417' : '#FFFFFF';
+  const line = isDark ? 'rgba(255,255,255,0.09)' : 'rgba(24,24,27,0.08)';
+  const dot = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(24,24,27,0.18)';
+
+  if (template === 'dot') {
+    return {
+      backgroundColor: bg,
+      backgroundImage: `radial-gradient(${dot} 1.25px, transparent 1.25px)`,
+      backgroundSize: '20px 20px',
+    };
+  }
+  if (template === 'grid') {
+    return {
+      backgroundColor: bg,
+      backgroundImage: `linear-gradient(to right, ${line} 1px, transparent 1px), linear-gradient(to bottom, ${line} 1px, transparent 1px)`,
+      backgroundSize: '24px 24px',
+    };
+  }
+  if (template === 'ruled' || template === 'cornell') {
+    return {
+      backgroundColor: bg,
+      backgroundImage: `linear-gradient(to bottom, transparent 27px, ${line} 28px)`,
+      backgroundSize: '100% 28px',
+    };
+  }
+  return { backgroundColor: bg };
+}
 
 interface PanelGridProps {
   roomId: string;
@@ -117,6 +154,8 @@ export default function PanelGrid({
   onPresenterScroll,
   renderMediaPanel,
 }: PanelGridProps) {
+  const boardTheme = useRoomStore((s) => s.boardTheme);
+  const boardTemplate = useRoomStore((s) => s.boardTemplate);
   const [pdfPageCounts, setPdfPageCounts] = useState<Record<string, number>>({});
   const pageCountHandlersRef = useRef(new Map<string, (n: number) => void>());
   const getPageCountHandler = (docId: string) => {
@@ -269,7 +308,39 @@ export default function PanelGrid({
                       alt={doc.title}
                     />
                   ) : (
-                    <div className="h-[460px] w-full bg-white" />
+                    <div
+                      className="relative h-[460px] w-full transition-colors duration-200"
+                      style={getWhiteboardSurfaceStyle(boardTheme, boardTemplate)}
+                    >
+                      {boardTemplate === 'cornell' && (
+                        <>
+                          <div
+                            className={`pointer-events-none absolute inset-y-0 left-[24%] w-px ${
+                              boardTheme === 'dark' ? 'bg-rose-400/35' : 'bg-rose-400/50'
+                            }`}
+                          />
+                          <div
+                            className={`pointer-events-none absolute inset-x-0 bottom-[18%] h-px ${
+                              boardTheme === 'dark' ? 'bg-blue-400/35' : 'bg-blue-400/50'
+                            }`}
+                          />
+                          <span
+                            className={`pointer-events-none absolute left-3 top-2 text-[10px] font-semibold uppercase tracking-wider ${
+                              boardTheme === 'dark' ? 'text-zinc-500' : 'text-zinc-400'
+                            }`}
+                          >
+                            Cues
+                          </span>
+                          <span
+                            className={`pointer-events-none absolute bottom-[12%] left-3 text-[10px] font-semibold uppercase tracking-wider ${
+                              boardTheme === 'dark' ? 'text-zinc-500' : 'text-zinc-400'
+                            }`}
+                          >
+                            Summary
+                          </span>
+                        </>
+                      )}
+                    </div>
                   )}
 
                   <div className="absolute inset-0">

@@ -18,6 +18,7 @@ import {
   LogOut,
   MessageSquare,
   Monitor,
+  Moon,
   MoreHorizontal,
   MousePointer2,
   PenTool,
@@ -26,6 +27,7 @@ import {
   Sparkles,
   Square,
   StickyNote,
+  Sun,
   ThumbsUp,
   Type,
   Undo2,
@@ -515,6 +517,49 @@ export default function RoomPage() {
       peersRef.current.clear();
     };
   }, []);
+
+  // Whiteboard Pro keyboard shortcuts (V/P/H/A/R/T/E/L and Ctrl+Z undo)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const s = useRoomStore.getState();
+      if (!s.me?.can_edit) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        sendWs({ type: 'OP_UNDO' });
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const shortcutMap: Record<string, Parameters<typeof s.setTool>[0]> = {
+        v: 'select',
+        p: 'pen',
+        h: 'highlighter',
+        a: 'arrow',
+        r: 'rect',
+        t: 'text',
+        e: 'eraser',
+        l: 'laser',
+      };
+      const tool = shortcutMap[e.key.toLowerCase()];
+      if (tool) {
+        e.preventDefault();
+        s.setTool(tool);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sendWs]);
 
   const handleAddPrivateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1457,10 +1502,34 @@ export default function RoomPage() {
               ))}
               <button
                 onClick={() => sendWs({ type: 'OP_UNDO' })}
-                title="Undo my last action"
+                title="Undo my last action (Ctrl+Z)"
                 className="ml-1 rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
               >
                 <Undo2 className="h-4 w-4" />
+              </button>
+              <div className="mx-1 h-4 w-px bg-[#E2DFD7]" />
+              <select
+                value={store.boardTemplate}
+                onChange={(e) => store.setBoardTemplate(e.target.value as any)}
+                title="Whiteboard paper template"
+                className="rounded border border-[#E2DFD7] bg-[#F8F7F4] px-2 py-1 text-[11px] font-medium text-[#18181B]"
+              >
+                <option value="blank">Blank</option>
+                <option value="dot">Dot grid</option>
+                <option value="grid">Square grid</option>
+                <option value="ruled">Ruled</option>
+                <option value="cornell">Cornell notes</option>
+              </select>
+              <button
+                onClick={() => store.setBoardTheme(store.boardTheme === 'dark' ? 'paper' : 'dark')}
+                title={store.boardTheme === 'dark' ? 'Switch whiteboard to Day Paper' : 'Switch whiteboard to 2AM Dark Mode'}
+                className={`rounded-md p-2 text-xs ${
+                  store.boardTheme === 'dark'
+                    ? 'bg-[#18181B] text-amber-300'
+                    : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                }`}
+              >
+                {store.boardTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
             </div>
           )}
