@@ -51,6 +51,7 @@ export class RoomDO extends DurableObject<Env> {
         r2_key TEXT,
         page_count INTEGER NOT NULL DEFAULT 1,
         is_active INTEGER NOT NULL DEFAULT 1,
+        created_seq INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER NOT NULL
       );
       CREATE TABLE IF NOT EXISTS operations (
@@ -102,6 +103,11 @@ export class RoomDO extends DurableObject<Env> {
         created_at INTEGER NOT NULL
       );
     `);
+    try {
+      this.sql.exec('ALTER TABLE documents ADD COLUMN created_seq INTEGER NOT NULL DEFAULT 0');
+    } catch {
+      // Column already exists
+    }
   }
 
   private getCurrentSeq(): number {
@@ -250,6 +256,7 @@ export class RoomDO extends DurableObject<Env> {
 
     const nextVersion = (prev.version ?? 0) + 1;
     const docId = `${params.kind}-${params.slotIndex}-v${nextVersion}`;
+    const seq = this.getCurrentSeq();
 
     this.sql.exec(
       'UPDATE documents SET is_active = 0 WHERE kind = ? AND slot_index = ?',
@@ -258,8 +265,8 @@ export class RoomDO extends DurableObject<Env> {
     );
 
     this.sql.exec(
-      `INSERT INTO documents (id, kind, slot_index, version, title, r2_key, page_count, is_active, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      `INSERT INTO documents (id, kind, slot_index, version, title, r2_key, page_count, is_active, created_seq, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
       docId,
       params.kind,
       params.slotIndex,
@@ -267,6 +274,7 @@ export class RoomDO extends DurableObject<Env> {
       params.title,
       params.r2Key,
       params.pageCount,
+      seq,
       Date.now()
     );
 
@@ -324,7 +332,7 @@ export class RoomDO extends DurableObject<Env> {
     const maxSeq = row.left_seq ?? this.getCurrentSeq();
 
     const docs = this.sql
-      .exec('SELECT * FROM documents ORDER BY created_at ASC')
+      .exec('SELECT * FROM documents WHERE created_seq <= ? ORDER BY created_at ASC', maxSeq)
       .toArray();
 
     const ops = this.sql

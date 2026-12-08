@@ -348,33 +348,16 @@ const routes = app
     obj.writeHttpMetadata(headers);
     const ct = headers.get('Content-Type') ?? 'application/octet-stream';
     const isSafeInline =
-      ct.startsWith('image/') && !ct.includes('svg') ||
+      (ct.startsWith('image/') && !ct.includes('svg')) ||
       ct.startsWith('video/') ||
       ct.startsWith('audio/') ||
       ct === 'application/pdf';
-    if (!isSafeInline) {
-      const filename = key.split('/').pop() ?? 'file';
+    headers.set('X-Content-Type-Options', 'nosniff');
+    headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+    if (!isSafeInline || c.req.query('download') === '1') {
+      const filename = (key.split('/').pop() ?? 'file').replace(/^[0-9a-f-]{36}-/i, '');
       headers.set('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"`);
     }
-    headers.set('Cache-Control', 'private, max-age=3600');
-    return new Response(obj.body, { headers });
-  })
-
-  .get('/api/rooms/:roomId/media/:key{.+}', async (c) => {
-    const roomId = c.req.param('roomId');
-    const token = getCookie(c, `st_room_${roomId}`);
-    if (!token) return c.json({ error: 'Unauthorized' }, 401);
-
-    const key = decodeURIComponent(c.req.param('key'));
-    if (!key.startsWith(`rooms/${roomId}/`)) {
-      return c.json({ error: 'Forbidden' }, 403);
-    }
-
-    const obj = await c.env.MEDIA_BUCKET.get(key);
-    if (!obj) return c.json({ error: 'Not found' }, 404);
-
-    const headers = new Headers();
-    obj.writeHttpMetadata(headers);
     headers.set('Cache-Control', 'private, max-age=3600');
     return new Response(obj.body, { headers });
   })
