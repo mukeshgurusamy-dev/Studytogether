@@ -141,6 +141,12 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     docId: z.string().min(1),
     page: z.number().int().min(1),
   }),
+  z.object({
+    type: z.literal('CAPTION_LINE'),
+    docId: z.string().min(1),
+    page: z.number().int().min(1),
+    text: z.string().trim().min(1).max(500),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

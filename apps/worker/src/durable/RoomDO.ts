@@ -106,6 +106,14 @@ export class RoomDO extends DurableObject<Env> {
         duration_ms INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS captions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seq INTEGER NOT NULL,
+        doc_id TEXT NOT NULL,
+        page INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
     `);
     try {
       this.sql.exec('ALTER TABLE documents ADD COLUMN created_seq INTEGER NOT NULL DEFAULT 0');
@@ -384,6 +392,13 @@ export class RoomDO extends DurableObject<Env> {
             .exec('SELECT chunk_index, r2_key, duration_ms FROM recording_chunks ORDER BY chunk_index ASC')
             .toArray();
 
+    const captions = this.sql
+      .exec(
+        'SELECT seq, doc_id, page, text, created_at FROM captions WHERE seq <= ? ORDER BY id ASC',
+        maxSeq
+      )
+      .toArray();
+
     return {
       roomTitle: this.getMeta('title') ?? 'StudyTogether Session',
       roomStatus: this.getMeta('status') ?? 'active',
@@ -399,6 +414,7 @@ export class RoomDO extends DurableObject<Env> {
         author_id: r.is_anonymous ? undefined : r.author_id,
       })),
       recordingChunks: chunks,
+      captions,
     };
   }
 
@@ -961,6 +977,24 @@ export class RoomDO extends DurableObject<Env> {
           if (s.size >= 2) heatmap[k] = s.size;
         }
         this.broadcastToRole('creator', { type: 'CONFUSION_HEATMAP_UPDATED', heatmap });
+        break;
+      }
+      case 'CAPTION_LINE': {
+        if (sender.role !== 'creator') return;
+        const seq = this.getCurrentSeq();
+        const now = Date.now();
+        this.sql.exec(
+          'INSERT INTO captions (seq, doc_id, page, text, created_at) VALUES (?, ?, ?, ?, ?)',
+          seq,
+          msg.docId,
+          msg.page,
+          msg.text,
+          now
+        );
+        this.broadcastAdmitted({
+          type: 'CAPTION_BROADCAST',
+          caption: { seq, docId: msg.docId, page: msg.page, text: msg.text, createdAt: now },
+        });
         break;
       }
     }

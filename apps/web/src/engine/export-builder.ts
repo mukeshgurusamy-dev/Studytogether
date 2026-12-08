@@ -49,6 +49,13 @@ export interface ExportSnapshot {
     r2_key: string;
     duration_ms: number;
   }>;
+  captions?: Array<{
+    seq: number;
+    doc_id: string;
+    page: number;
+    text: string;
+    created_at: number;
+  }>;
 }
 
 function hexToRgbTuple(hex: string): [number, number, number] {
@@ -312,6 +319,13 @@ function buildReadableIndexHtml(snapshot: ExportSnapshot): string {
   </div>
   <p id="quizHint" class="meta" style="display:none;">Self-Test Mode active: answers are blurred. Click any blurred answer to reveal it.</p>
   <div id="qaList">${qaHtml || '<p>No questions recorded in this snapshot.</p>'}</div>
+  ${
+    snapshot.captions && snapshot.captions.length > 0
+      ? `<div class="card"><h2>Live Captions Transcript (${snapshot.captions.length})</h2>${snapshot.captions
+          .map((c) => `<p class="meta"><strong>p.${c.page}:</strong> ${escapeHtml(c.text)}</p>`)
+          .join('')}</div>`
+      : ''
+  }
   <script>
     (function(){
       var btn = document.getElementById('quizBtn');

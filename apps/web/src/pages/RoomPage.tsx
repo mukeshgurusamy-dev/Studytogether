@@ -69,6 +69,10 @@ export default function RoomPage() {
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [lowDataMode, setLowDataMode] = useState(false);
   const [confusionHeatmap, setConfusionHeatmap] = useState<Record<string, number>>({});
+  const [liveCaption, setLiveCaption] = useState<string | null>(null);
+  const [captionsEnabled, setCaptionsEnabled] = useState(false);
+  const [showCaptions, setShowCaptions] = useState(true);
+  const speechRef = useRef<any>(null);
   const [flagCounts, setFlagCounts] = useState<Record<string, number>>({});
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const supportsScreenShare =
@@ -267,6 +271,9 @@ export default function RoomPage() {
             break;
           case 'CONFUSION_HEATMAP_UPDATED':
             setConfusionHeatmap(msg.heatmap ?? {});
+            break;
+          case 'CAPTION_BROADCAST':
+            setLiveCaption(msg.caption?.text ?? null);
             break;
           case 'BANNER_NOTICE':
           case 'ERROR':
@@ -570,6 +577,53 @@ export default function RoomPage() {
     sendWs({ type: 'SCREEN_SHARE_STATE', active: false });
   };
 
+  const togglePresenterCaptions = () => {
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      store.setBannerNotice(
+        'Generating live captions requires Chrome, Edge, or Safari (students on any browser can still read them).'
+      );
+      return;
+    }
+    if (captionsEnabled) {
+      speechRef.current?.stop();
+      speechRef.current = null;
+      setCaptionsEnabled(false);
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.continuous = true;
+    rec.interimResults = false;
+    rec.lang = 'en-US';
+    rec.onresult = (event: any) => {
+      const last = event.results[event.results.length - 1];
+      if (last?.isFinal) {
+        const text = String(last[0]?.transcript ?? '').trim();
+        if (text) {
+          sendWs({
+            type: 'CAPTION_LINE',
+            docId: activeDoc.id,
+            page: store.activePage,
+            text,
+          });
+        }
+      }
+    };
+    rec.onend = () => {
+      if (speechRef.current) {
+        try {
+          rec.start();
+        } catch {
+          // ignore restart error
+        }
+      }
+    };
+    speechRef.current = rec;
+    rec.start();
+    setCaptionsEnabled(true);
+  };
+
   const toggleRecording = () => {
     if (!recorderRef.current) {
       recorderRef.current = new SessionRecorder(
@@ -754,6 +808,19 @@ export default function RoomPage() {
                 </button>
               ))}
             </div>
+          )}
+          {isCreator && (
+            <button
+              onClick={togglePresenterCaptions}
+              title="Stream free browser live captions to all students"
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                captionsEnabled
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+              }`}
+            >
+              {captionsEnabled ? 'CC ON' : 'CC'}
+            </button>
           )}
           {isCreator && (
             <button
@@ -964,6 +1031,18 @@ export default function RoomPage() {
               }
             />
           </div>
+
+          {liveCaption && showCaptions && (
+            <div className="fixed bottom-16 left-1/2 z-20 flex max-w-xl -translate-x-1/2 items-center gap-3 rounded-lg bg-[#18181B]/90 px-4 py-2 text-xs text-white shadow-lg">
+              <span>{liveCaption}</span>
+              <button
+                onClick={() => setShowCaptions(false)}
+                className="text-[10px] text-zinc-400 hover:text-white"
+              >
+                Hide
+              </button>
+            </div>
+          )}
 
           {/* Persistent Student Freedom Pill Bar */}
           <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-[#E2DFD7] bg-white px-3 py-1.5 shadow-md">
