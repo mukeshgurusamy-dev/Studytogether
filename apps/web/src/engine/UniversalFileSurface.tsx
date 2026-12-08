@@ -1,5 +1,20 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Download, FileCode2, FileSpreadsheet, FileText, Music, Film, WrapText } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  Edit3,
+  Eye,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Film,
+  Music,
+  Plus,
+  RotateCcw,
+  Sparkles,
+  WrapText,
+} from 'lucide-react';
 import PdfSurface from './PdfSurface';
 
 interface UniversalFileSurfaceProps {
@@ -92,6 +107,22 @@ function parseCsvRows(text: string, delimiter: string): string[][] {
   return rows.slice(0, 500);
 }
 
+function serializeCsv(rows: string[][], delimiter = ','): string {
+  return rows
+    .map((r) =>
+      r
+        .map((val) => {
+          const s = val ?? '';
+          if (s.includes('"') || s.includes(delimiter) || s.includes('\n') || s.includes('\r')) {
+            return `"${s.replace(/"/g, '""')}"`;
+          }
+          return s;
+        })
+        .join(delimiter)
+    )
+    .join('\n');
+}
+
 function formatXml(xml: string): string {
   try {
     const normalized = xml.replace(/>\s*</g, '>\n<').trim();
@@ -118,6 +149,18 @@ function formatXml(xml: string): string {
   }
 }
 
+function triggerBlobDownload(content: string, filename: string, mimeType = 'text/plain;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const blobUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = blobUrl;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+}
+
 export default function UniversalFileSurface({
   url,
   filename,
@@ -130,16 +173,29 @@ export default function UniversalFileSurface({
     kind === 'docx' || kind === 'xlsx' || kind === 'csv' || kind === 'json' || kind === 'xml' || kind === 'code'
   );
   const [error, setError] = useState<string | null>(null);
+
+  // Original + editable state
+  const [originalText, setOriginalText] = useState<string>('');
   const [textContent, setTextContent] = useState<string>('');
+  const [originalRows, setOriginalRows] = useState<string[][]>([]);
   const [tableRows, setTableRows] = useState<string[][]>([]);
   const [docxHtml, setDocxHtml] = useState<string>('');
+
+  const [isEditing, setIsEditing] = useState(false);
+  const [isDirty, setIsDirty] = useState(false);
+  const [formatError, setFormatError] = useState<string | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setError(null);
+    setFormatError(null);
+    setIsEditing(false);
+    setIsDirty(false);
+    setOriginalText('');
     setTextContent('');
+    setOriginalRows([]);
     setTableRows([]);
     setDocxHtml('');
 
@@ -157,7 +213,10 @@ export default function UniversalFileSurface({
         if (kind === 'docx') {
           const buf = await res.arrayBuffer();
           const mammoth = await import('mammoth');
-          const result = await mammoth.convertToHtml({ arrayBuffer: buf });
+          const [htmlRes, rawRes] = await Promise.all([
+            mammoth.convertToHtml({ arrayBuffer: buf }),
+            mammoth.extractRawText({ arrayBuffer: buf }),
+          ]);
           if (!cancelled) {
             const safeDoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
               body{font-family:Inter,system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.65;color:#18181B;padding:20px 24px;margin:0;background:#fff;}
@@ -166,28 +225,36 @@ export default function UniversalFileSurface({
               td,th{border:1px solid #E2DFD7;padding:6px 10px;text-align:left;}
               img{max-width:100%;height:auto;}
               pre{background:#F8F7F4;padding:10px;border-radius:6px;overflow:auto;}
-            </style></head><body>${result.value}</body></html>`;
+            </style></head><body>${htmlRes.value}</body></html>`;
             setDocxHtml(safeDoc);
+            setOriginalText(rawRes.value);
+            setTextContent(rawRes.value);
           }
         } else if (kind === 'xlsx') {
           const blob = await res.blob();
           const { readSheet } = await import('read-excel-file/browser');
           const rows = await readSheet(blob);
           if (!cancelled) {
-            setTableRows(
-              rows.slice(0, 500).map((r) =>
-                r.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
-              )
+            const normalized = rows.slice(0, 500).map((r) =>
+              r.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
             );
+            setOriginalRows(normalized);
+            setTableRows(normalized.map((r) => [...r]));
           }
         } else if (kind === 'csv') {
           const raw = await res.text();
           const delimiter = filename.toLowerCase().endsWith('.tsv') ? '\t' : ',';
-          if (!cancelled) setTableRows(parseCsvRows(raw, delimiter));
+          const parsed = parseCsvRows(raw, delimiter);
+          if (!cancelled) {
+            setOriginalRows(parsed);
+            setTableRows(parsed.map((r) => [...r]));
+          }
         } else {
           const raw = await res.text();
-          // Guard against huge multi-MB text payloads slowing down the browser
-          const clipped = raw.length > 350_000 ? `${raw.slice(0, 350_000)}\n\n… [Preview truncated at 350 KB — click Download for full file]` : raw;
+          const clipped =
+            raw.length > 350_000
+              ? `${raw.slice(0, 350_000)}\n\n… [Preview truncated at 350 KB — click Download for full file]`
+              : raw;
           let formatted = clipped;
           if (kind === 'json') {
             try {
@@ -201,7 +268,10 @@ export default function UniversalFileSurface({
           } else if (kind === 'xml') {
             formatted = formatXml(clipped);
           }
-          if (!cancelled) setTextContent(formatted);
+          if (!cancelled) {
+            setOriginalText(formatted);
+            setTextContent(formatted);
+          }
         }
       } catch (err) {
         if (!cancelled) {
@@ -218,14 +288,100 @@ export default function UniversalFileSurface({
   }, [url, filename, kind]);
 
   const handleCopy = async () => {
-    if (!textContent) return;
+    const contentToCopy =
+      kind === 'xlsx' || kind === 'csv'
+        ? serializeCsv(tableRows, filename.toLowerCase().endsWith('.tsv') ? '\t' : ',')
+        : textContent;
+    if (!contentToCopy) return;
     try {
-      await navigator.clipboard.writeText(textContent);
+      await navigator.clipboard.writeText(contentToCopy);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard may be blocked in non-HTTPS contexts
     }
+  };
+
+  const handleFormatContent = () => {
+    setFormatError(null);
+    if (kind === 'json') {
+      try {
+        const pretty = JSON.stringify(JSON.parse(textContent), null, 2);
+        setTextContent(pretty);
+        setIsDirty(pretty !== originalText);
+      } catch (err) {
+        setFormatError(err instanceof Error ? `Invalid JSON: ${err.message}` : 'Invalid JSON');
+      }
+    } else if (kind === 'xml') {
+      const pretty = formatXml(textContent);
+      setTextContent(pretty);
+      setIsDirty(pretty !== originalText);
+    }
+  };
+
+  const handleResetEdits = () => {
+    setFormatError(null);
+    if (kind === 'xlsx' || kind === 'csv') {
+      setTableRows(originalRows.map((r) => [...r]));
+    } else {
+      setTextContent(originalText);
+    }
+    setIsDirty(false);
+  };
+
+  const handleDownloadEdited = () => {
+    if (kind === 'xlsx' || kind === 'csv') {
+      const isTsv = filename.toLowerCase().endsWith('.tsv');
+      const outName = filename.replace(/\.xlsx$/i, '.csv');
+      const finalName = isDirty ? `edited-${outName}` : outName;
+      triggerBlobDownload(
+        serializeCsv(tableRows, isTsv ? '\t' : ','),
+        finalName,
+        isTsv ? 'text/tab-separated-values;charset=utf-8' : 'text/csv;charset=utf-8'
+      );
+      return;
+    }
+    if (kind === 'docx') {
+      const outName = filename.replace(/\.docx$/i, '.txt');
+      triggerBlobDownload(textContent, isDirty ? `edited-${outName}` : outName, 'text/plain;charset=utf-8');
+      return;
+    }
+    const mime =
+      kind === 'json'
+        ? 'application/json;charset=utf-8'
+        : kind === 'xml'
+        ? 'application/xml;charset=utf-8'
+        : 'text/plain;charset=utf-8';
+    triggerBlobDownload(textContent, isDirty ? `edited-${filename}` : filename, mime);
+  };
+
+  const updateCell = (rowIdx: number, colIdx: number, value: string) => {
+    setTableRows((prev) => {
+      const next = prev.map((r, ri) => {
+        if (ri !== rowIdx) return r;
+        const copy = [...r];
+        copy[colIdx] = value;
+        return copy;
+      });
+      return next;
+    });
+    setIsDirty(true);
+  };
+
+  const addRow = () => {
+    setTableRows((prev) => {
+      const cols = Math.max(1, prev[0]?.length ?? 3);
+      return [...prev, Array.from({ length: cols }, () => '')];
+    });
+    setIsDirty(true);
+  };
+
+  const addColumn = () => {
+    setTableRows((prev) => {
+      if (prev.length === 0) return [['Col 1']];
+      return prev.map((r, ri) => [...r, ri === 0 ? `Col ${r.length + 1}` : '']);
+    });
+    setIsDirty(true);
   };
 
   if (kind === 'pdf') {
@@ -320,7 +476,7 @@ export default function UniversalFileSurface({
     );
   }
 
-  // Toolbar for document / spreadsheet / code / JSON / XML viewers
+  // Interactive Viewer + In-Place Editor for Code, JSON, XML/Markup, CSV/XLSX, and DOCX
   return (
     <div className="flex h-full min-h-[460px] flex-col bg-white">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
@@ -336,40 +492,109 @@ export default function UniversalFileSurface({
             {badge}
           </span>
           <span className="truncate font-medium text-[#18181B]">{filename}</span>
+          {isDirty && (
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+              Edited
+            </span>
+          )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {(kind === 'json' || kind === 'xml' || kind === 'code') && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            onClick={() => setIsEditing((e) => !e)}
+            className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+              isEditing
+                ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+            }`}
+          >
+            {isEditing ? <Eye className="h-3 w-3" /> : <Edit3 className="h-3 w-3" />}
+            {isEditing ? 'Preview' : 'Edit'}
+          </button>
+
+          {isEditing && (kind === 'json' || kind === 'xml') && (
+            <button
+              onClick={handleFormatContent}
+              title={`Format ${badge}`}
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B] hover:text-[#18181B]"
+            >
+              <Sparkles className="h-3 w-3 text-[#2563EB]" /> Format
+            </button>
+          )}
+
+          {isEditing && (kind === 'xlsx' || kind === 'csv') && (
             <>
               <button
-                onClick={() => setWrapLines((w) => !w)}
-                title="Toggle line wrap"
-                className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
-                  wrapLines
-                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
-                    : 'border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
-                }`}
-              >
-                <WrapText className="h-3 w-3" /> Wrap
-              </button>
-              <button
-                onClick={handleCopy}
+                onClick={addRow}
                 className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B] hover:text-[#18181B]"
               >
-                {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-                {copied ? 'Copied' : 'Copy'}
+                <Plus className="h-3 w-3" /> Row
+              </button>
+              <button
+                onClick={addColumn}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B] hover:text-[#18181B]"
+              >
+                <Plus className="h-3 w-3" /> Col
               </button>
             </>
           )}
-          <a
-            href={url}
-            download={filename}
-            className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#2563EB] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+
+          {isDirty && (
+            <button
+              onClick={handleResetEdits}
+              title="Reset to original"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B] hover:text-[#B91C1C]"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset
+            </button>
+          )}
+
+          {!isEditing && (kind === 'json' || kind === 'xml' || kind === 'code') && (
+            <button
+              onClick={() => setWrapLines((w) => !w)}
+              title="Toggle line wrap"
+              className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                wrapLines
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : 'border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
+              }`}
+            >
+              <WrapText className="h-3 w-3" /> Wrap
+            </button>
+          )}
+
+          <button
+            onClick={handleCopy}
+            className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B] hover:text-[#18181B]"
           >
-            <Download className="h-3 w-3" /> Download
-          </a>
+            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+
+          {isDirty ? (
+            <button
+              onClick={handleDownloadEdited}
+              className="inline-flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700"
+            >
+              <Download className="h-3 w-3" /> Download edited
+            </button>
+          ) : (
+            <a
+              href={url}
+              download={filename}
+              className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#2563EB] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+            >
+              <Download className="h-3 w-3" /> Download
+            </a>
+          )}
         </div>
       </div>
+
+      {formatError && (
+        <div className="border-b border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-medium text-red-700">
+          {formatError}
+        </div>
+      )}
 
       {loading ? (
         <div className="flex flex-1 items-center justify-center p-8 text-xs text-[#52525B]">
@@ -387,12 +612,24 @@ export default function UniversalFileSurface({
           </a>
         </div>
       ) : kind === 'docx' ? (
-        <iframe
-          title={filename}
-          sandbox=""
-          srcDoc={docxHtml}
-          className="h-[520px] w-full flex-1 border-0 bg-white"
-        />
+        isEditing ? (
+          <textarea
+            value={textContent}
+            onChange={(e) => {
+              setTextContent(e.target.value);
+              setIsDirty(e.target.value !== originalText);
+            }}
+            spellCheck
+            className="min-h-[480px] w-full flex-1 resize-none border-0 bg-white p-4 text-sm leading-relaxed text-[#18181B] focus:outline-none"
+          />
+        ) : (
+          <iframe
+            title={filename}
+            sandbox=""
+            srcDoc={docxHtml}
+            className="h-[520px] w-full flex-1 border-0 bg-white"
+          />
+        )
       ) : kind === 'xlsx' || kind === 'csv' ? (
         <div className="flex-1 overflow-auto">
           {tableRows.length === 0 ? (
@@ -407,9 +644,17 @@ export default function UniversalFileSurface({
                   {tableRows[0].map((cell, ci) => (
                     <th
                       key={ci}
-                      className="border border-[#E2DFD7] px-2.5 py-1.5 font-semibold whitespace-nowrap"
+                      className="border border-[#E2DFD7] px-2 py-1 font-semibold whitespace-nowrap"
                     >
-                      {cell || `Col ${ci + 1}`}
+                      {isEditing ? (
+                        <input
+                          value={cell}
+                          onChange={(e) => updateCell(0, ci, e.target.value)}
+                          className="w-full min-w-[80px] rounded border border-transparent bg-transparent px-1 py-0.5 font-semibold focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                        />
+                      ) : (
+                        cell || `Col ${ci + 1}`
+                      )}
                     </th>
                   ))}
                 </tr>
@@ -423,9 +668,17 @@ export default function UniversalFileSurface({
                     {row.map((cell, ci) => (
                       <td
                         key={ci}
-                        className="border border-[#E2DFD7] px-2.5 py-1 text-[#18181B] whitespace-pre-wrap"
+                        className="border border-[#E2DFD7] px-2 py-1 text-[#18181B] whitespace-pre-wrap"
                       >
-                        {cell}
+                        {isEditing ? (
+                          <input
+                            value={cell}
+                            onChange={(e) => updateCell(ri + 1, ci, e.target.value)}
+                            className="w-full min-w-[80px] rounded border border-transparent bg-transparent px-1 py-0.5 focus:border-[#2563EB] focus:bg-white focus:outline-none"
+                          />
+                        ) : (
+                          cell
+                        )}
                       </td>
                     ))}
                   </tr>
@@ -434,6 +687,16 @@ export default function UniversalFileSurface({
             </table>
           )}
         </div>
+      ) : isEditing ? (
+        <textarea
+          value={textContent}
+          onChange={(e) => {
+            setTextContent(e.target.value);
+            setIsDirty(e.target.value !== originalText);
+          }}
+          spellCheck={false}
+          className="min-h-[480px] w-full flex-1 resize-none border-0 bg-[#FAFAFA] p-4 font-mono text-xs leading-relaxed text-[#18181B] focus:outline-none"
+        />
       ) : (
         <div className="flex-1 overflow-auto bg-[#FAFAFA] p-3 font-mono text-xs leading-relaxed text-[#18181B]">
           {textContent.split('\n').map((line, i) => (
