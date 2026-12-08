@@ -85,6 +85,10 @@ interface RoomStoreState {
   activePage: number;
   panelCount: number;
   panels: PanelConfig[];
+  presenterDocId: string;
+  presenterPage: number;
+  presenterPanelCount: number;
+  presenterPanels: PanelConfig[];
   me: RoomParticipant | null;
   participants: RoomParticipant[];
   documents: RoomDocument[];
@@ -113,6 +117,8 @@ interface RoomStoreState {
   addDocument: (doc: RoomDocument) => void;
   removeDocument: (docId: string) => void;
   setLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
+  applyPresenterLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
+  applyPresenterNavigate: (docId: string, page: number) => void;
   addQuestion: (q: RoomQuestion) => void;
   addReply: (r: RoomReply) => void;
   updateQuestionSupport: (questionId: string, count: number) => void;
@@ -129,6 +135,10 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   activePage: 1,
   panelCount: 1,
   panels: [{ panelId: 'p1', docId: 'wb-default', page: 1, videoTime: 0, isPlaying: false }],
+  presenterDocId: 'wb-default',
+  presenterPage: 1,
+  presenterPanelCount: 1,
+  presenterPanels: [{ panelId: 'p1', docId: 'wb-default', page: 1, videoTime: 0, isPlaying: false }],
   me: null,
   participants: [],
   documents: [],
@@ -142,32 +152,54 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setColor: (color) => set({ color }),
   setStrokeSize: (strokeSize) => set({ strokeSize }),
   setConnectionState: (connectionState) => set({ connectionState }),
-  setFollowPresenter: (followPresenter) => set({ followPresenter }),
+  setFollowPresenter: (followPresenter) =>
+    set((state) => {
+      if (!followPresenter) return { followPresenter: false };
+      return {
+        followPresenter: true,
+        panelCount: state.presenterPanelCount,
+        panels: state.presenterPanels.map((p) => ({ ...p })),
+        activeDocId: state.presenterDocId,
+        activePage: state.presenterPage,
+      };
+    }),
   setActiveView: (activeDocId, activePage) => set({ activeDocId, activePage }),
   setBannerNotice: (bannerNotice) => set({ bannerNotice }),
 
   hydrateRoomState: (s) =>
-    set({
-      me: s.me,
-      participants: s.participants ?? [],
-      documents: s.documents ?? [],
-      panelCount: s.layout?.panelCount ?? 1,
-      panels: s.layout?.panels ?? [],
-      activeDocId: s.presenter?.docId ?? s.documents?.[0]?.id ?? 'wb-default',
-      activePage: s.presenter?.page ?? 1,
-      operations: (s.operations ?? []).map((o: any) => ({
-        seq: o.seq,
-        opId: o.op_id,
-        authorId: o.author_id,
-        docId: o.doc_id,
-        docVersion: o.doc_version,
-        page: o.page,
-        kind: o.kind,
-        payload: typeof o.payload_json === 'string' ? JSON.parse(o.payload_json) : o.payload,
-      })),
-      questions: s.questions ?? [],
-      replies: s.replies ?? [],
-      connectionState: s.status === 'ended' ? 'ended' : 'saved',
+    set(() => {
+      const pCount = s.layout?.panelCount ?? 1;
+      const pPanels: PanelConfig[] = s.layout?.panels ?? [
+        { panelId: 'p1', docId: 'wb-default', page: 1, videoTime: 0, isPlaying: false },
+      ];
+      const pDocId = s.presenter?.docId ?? pPanels[0]?.docId ?? s.documents?.[0]?.id ?? 'wb-default';
+      const pPage = s.presenter?.page ?? pPanels[0]?.page ?? 1;
+      return {
+        me: s.me,
+        participants: s.participants ?? [],
+        documents: s.documents ?? [],
+        panelCount: pCount,
+        panels: pPanels,
+        activeDocId: pDocId,
+        activePage: pPage,
+        presenterPanelCount: pCount,
+        presenterPanels: pPanels.map((p) => ({ ...p })),
+        presenterDocId: pDocId,
+        presenterPage: pPage,
+        operations: (s.operations ?? []).map((o: any) => ({
+          seq: o.seq,
+          opId: o.op_id,
+          authorId: o.author_id,
+          docId: o.doc_id,
+          docVersion: o.doc_version,
+          page: o.page,
+          kind: o.kind,
+          payload: typeof o.payload_json === 'string' ? JSON.parse(o.payload_json) : o.payload,
+        })),
+        questions: s.questions ?? [],
+        replies: s.replies ?? [],
+        connectionState: s.status === 'ended' ? 'ended' : 'saved',
+      };
     }),
 
   addOperation: (op) =>
@@ -255,6 +287,54 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     }),
 
   setLayout: (layout) => set({ panelCount: layout.panelCount, panels: layout.panels }),
+
+  applyPresenterLayout: (layout) =>
+    set((state) => {
+      const nextPresenterPanels = layout.panels.map((p) => ({ ...p }));
+      const lead = nextPresenterPanels[0];
+      const nextDocId = lead?.docId ?? state.presenterDocId;
+      const nextPage = lead?.page ?? state.presenterPage;
+      if (!state.followPresenter) {
+        return {
+          presenterPanelCount: layout.panelCount,
+          presenterPanels: nextPresenterPanels,
+          presenterDocId: nextDocId,
+          presenterPage: nextPage,
+        };
+      }
+      return {
+        presenterPanelCount: layout.panelCount,
+        presenterPanels: nextPresenterPanels,
+        presenterDocId: nextDocId,
+        presenterPage: nextPage,
+        panelCount: layout.panelCount,
+        panels: nextPresenterPanels.map((p) => ({ ...p })),
+        activeDocId: nextDocId,
+        activePage: nextPage,
+      };
+    }),
+
+  applyPresenterNavigate: (docId, page) =>
+    set((state) => {
+      const nextPresenterPanels = state.presenterPanels.map((p, i) =>
+        i === 0 ? { ...p, docId, page } : p
+      );
+      if (!state.followPresenter) {
+        return {
+          presenterDocId: docId,
+          presenterPage: page,
+          presenterPanels: nextPresenterPanels,
+        };
+      }
+      return {
+        presenterDocId: docId,
+        presenterPage: page,
+        presenterPanels: nextPresenterPanels,
+        activeDocId: docId,
+        activePage: page,
+        panels: state.panels.map((p, i) => (i === 0 ? { ...p, docId, page } : p)),
+      };
+    }),
 
   addQuestion: (q) =>
     set((state) => ({

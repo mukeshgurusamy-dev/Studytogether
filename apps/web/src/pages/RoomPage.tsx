@@ -233,14 +233,8 @@ export default function RoomPage() {
               page_count: msg.document.pageCount,
             };
             s.addDocument(newDoc);
-            // Automatically display newly uploaded material in panel 1
-            if (s.panels.length > 0) {
-              const updatedPanels = s.panels.map((p, i) =>
-                i === 0 ? { ...p, docId: newDoc.id, page: 1 } : p
-              );
-              s.setLayout({ panelCount: s.panelCount, panels: updatedPanels });
-              s.setActiveView(newDoc.id, 1);
-            }
+            // Update presenter target and auto-show for followers / creator
+            s.applyPresenterNavigate(newDoc.id, 1);
             break;
           }
           case 'DOCUMENT_DELETED': {
@@ -248,12 +242,10 @@ export default function RoomPage() {
             break;
           }
           case 'PRESENTER_NAVIGATED':
-            if (s.followPresenter) {
-              s.setActiveView(msg.presenter.docId, msg.presenter.page);
-            }
+            s.applyPresenterNavigate(msg.presenter.docId, msg.presenter.page);
             break;
           case 'LAYOUT_UPDATED':
-            s.setLayout(msg.layout);
+            s.applyPresenterLayout(msg.layout);
             break;
           case 'VIDEO_SYNCED':
             setVideoSyncMap((prev) => ({
@@ -759,8 +751,12 @@ export default function RoomPage() {
       p.panelId === panelId ? { ...p, docId, page } : p
     );
     store.setLayout({ panelCount: store.panelCount, panels: nextPanels });
+    store.setActiveView(docId, page);
     if (isCreator) {
       sendWs({ type: 'LAYOUT_UPDATE', panelCount: store.panelCount, panels: nextPanels });
+      sendWs({ type: 'PRESENTER_NAVIGATE', docId, page });
+    } else if (store.followPresenter) {
+      store.setFollowPresenter(false);
     }
   };
 
@@ -1295,13 +1291,22 @@ export default function RoomPage() {
             >
               <StickyNote className="h-3.5 w-3.5" /> <span className="hidden xs:inline">Notes</span><span className="hidden md:inline"> (Private)</span>
             </button>
-            {!store.followPresenter && (
+            {!isCreator && (
               <button
-                onClick={() => store.setFollowPresenter(true)}
-                title="Jump back to presenter's live page"
-                className="inline-flex min-h-[38px] items-center gap-1 rounded-full bg-[#EFF6FF] px-2.5 py-1.5 text-xs font-medium text-[#2563EB] sm:px-3"
+                onClick={() => store.setFollowPresenter(!store.followPresenter)}
+                title={
+                  store.followPresenter
+                    ? 'Following presenter live — click to explore in Free View'
+                    : 'Free View — click to snap smoothly back to presenter live flow'
+                }
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                  store.followPresenter
+                    ? 'bg-[#F0FDF4] text-[#15803D] border border-[#15803D]/25 hover:bg-emerald-100'
+                    : 'bg-[#EFF6FF] text-[#2563EB] border border-[#2563EB]/30 hover:bg-blue-100'
+                }`}
               >
-                <Radio className="h-3.5 w-3.5" /> Live
+                <Radio className="h-3.5 w-3.5" />
+                {store.followPresenter ? 'Following' : 'Follow Live'}
               </button>
             )}
             {!canEdit && !isCreator && (
