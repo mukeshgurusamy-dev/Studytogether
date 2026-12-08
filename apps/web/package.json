@@ -16,6 +16,7 @@
     "idb": "^8.0.2",
     "jszip": "^3.10.1",
     "lucide-react": "^0.483.0",
+    "mammoth": "^1.13.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.0.375",
     "perfect-cursors": "^1.0.5",
@@ -24,6 +25,7 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.4.0",
+    "read-excel-file": "^9.3.25",
     "zustand": "^5.0.3"
   },
   "devDependencies": {

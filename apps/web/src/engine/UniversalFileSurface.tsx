@@ -1,0 +1,453 @@
+import { useEffect, useState } from 'react';
+import { Check, Copy, Download, FileCode2, FileSpreadsheet, FileText, Music, Film, WrapText } from 'lucide-react';
+import PdfSurface from './PdfSurface';
+
+interface UniversalFileSurfaceProps {
+  url: string;
+  filename: string;
+  pageNumber?: number;
+}
+
+type DetectedKind =
+  | 'image'
+  | 'audio'
+  | 'video'
+  | 'pdf'
+  | 'docx'
+  | 'xlsx'
+  | 'csv'
+  | 'json'
+  | 'xml'
+  | 'code'
+  | 'binary';
+
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|avif|ico|jfif)$/i;
+const AUDIO_EXT = /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i;
+const VIDEO_EXT = /\.(mp4|webm|mov|m4v|ogv|mkv)$/i;
+const PDF_EXT = /\.pdf$/i;
+const DOCX_EXT = /\.docx$/i;
+const XLSX_EXT = /\.xlsx$/i;
+const CSV_EXT = /\.(csv|tsv)$/i;
+const JSON_EXT = /\.(json|geojson|har|ipynb)$/i;
+const XML_EXT = /\.(xml|svg|html?|xhtml|plist|rss|atom|xaml)$/i;
+const CODE_EXT =
+  /\.(md|markdown|txt|log|ini|env|cfg|conf|toml|ya?ml|js|jsx|mjs|cjs|ts|tsx|py|java|c|h|cpp|cc|hpp|cs|go|rs|rb|php|swift|kt|kts|scala|sql|sh|bash|zsh|ps1|bat|cmd|css|scss|sass|less|r|lua|dart|graphql|gql|dockerfile|gitignore|tex|bib|properties)$/i;
+
+function detectFileKind(filename: string): DetectedKind {
+  const lower = filename.toLowerCase();
+  if (IMAGE_EXT.test(lower)) return 'image';
+  if (AUDIO_EXT.test(lower)) return 'audio';
+  if (VIDEO_EXT.test(lower)) return 'video';
+  if (PDF_EXT.test(lower)) return 'pdf';
+  if (DOCX_EXT.test(lower)) return 'docx';
+  if (XLSX_EXT.test(lower)) return 'xlsx';
+  if (CSV_EXT.test(lower)) return 'csv';
+  if (JSON_EXT.test(lower)) return 'json';
+  if (XML_EXT.test(lower)) return 'xml';
+  if (CODE_EXT.test(lower)) return 'code';
+  return 'binary';
+}
+
+function getExtensionBadge(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  if (dot === -1 || dot === filename.length - 1) return 'FILE';
+  return filename.slice(dot + 1).toUpperCase().slice(0, 10);
+}
+
+function parseCsvRows(text: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"' && text[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cell += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === delimiter) {
+      row.push(cell);
+      cell = '';
+    } else if (ch === '\n') {
+      row.push(cell.replace(/\r$/, ''));
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else {
+      cell += ch;
+    }
+  }
+  if (cell.length > 0 || row.length > 0) {
+    row.push(cell.replace(/\r$/, ''));
+    rows.push(row);
+  }
+  return rows.slice(0, 500);
+}
+
+function formatXml(xml: string): string {
+  try {
+    const normalized = xml.replace(/>\s*</g, '>\n<').trim();
+    const lines = normalized.split('\n');
+    let indent = 0;
+    const out: string[] = [];
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^<\/[^>]+>/.test(line)) {
+        indent = Math.max(0, indent - 1);
+      }
+      out.push(`${'  '.repeat(indent)}${line}`);
+      if (
+        /^<[^/?!][^>]*[^/]>$/.test(line) &&
+        !/^<[^>]+>.*<\/[^>]+>$/.test(line)
+      ) {
+        indent++;
+      }
+    }
+    return out.join('\n');
+  } catch {
+    return xml;
+  }
+}
+
+export default function UniversalFileSurface({
+  url,
+  filename,
+  pageNumber = 1,
+}: UniversalFileSurfaceProps) {
+  const kind = detectFileKind(filename);
+  const badge = getExtensionBadge(filename);
+
+  const [loading, setLoading] = useState(
+    kind === 'docx' || kind === 'xlsx' || kind === 'csv' || kind === 'json' || kind === 'xml' || kind === 'code'
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [textContent, setTextContent] = useState<string>('');
+  const [tableRows, setTableRows] = useState<string[][]>([]);
+  const [docxHtml, setDocxHtml] = useState<string>('');
+  const [wrapLines, setWrapLines] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    setTextContent('');
+    setTableRows([]);
+    setDocxHtml('');
+
+    if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'pdf' || kind === 'binary') {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        if (kind === 'docx') {
+          const buf = await res.arrayBuffer();
+          const mammoth = await import('mammoth');
+          const result = await mammoth.convertToHtml({ arrayBuffer: buf });
+          if (!cancelled) {
+            const safeDoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+              body{font-family:Inter,system-ui,-apple-system,sans-serif;font-size:14px;line-height:1.65;color:#18181B;padding:20px 24px;margin:0;background:#fff;}
+              h1,h2,h3{color:#111827;margin-top:1.1em;}
+              table{border-collapse:collapse;width:100%;margin:12px 0;}
+              td,th{border:1px solid #E2DFD7;padding:6px 10px;text-align:left;}
+              img{max-width:100%;height:auto;}
+              pre{background:#F8F7F4;padding:10px;border-radius:6px;overflow:auto;}
+            </style></head><body>${result.value}</body></html>`;
+            setDocxHtml(safeDoc);
+          }
+        } else if (kind === 'xlsx') {
+          const blob = await res.blob();
+          const { readSheet } = await import('read-excel-file/browser');
+          const rows = await readSheet(blob);
+          if (!cancelled) {
+            setTableRows(
+              rows.slice(0, 500).map((r) =>
+                r.map((cell) => (cell === null || cell === undefined ? '' : String(cell)))
+              )
+            );
+          }
+        } else if (kind === 'csv') {
+          const raw = await res.text();
+          const delimiter = filename.toLowerCase().endsWith('.tsv') ? '\t' : ',';
+          if (!cancelled) setTableRows(parseCsvRows(raw, delimiter));
+        } else {
+          const raw = await res.text();
+          // Guard against huge multi-MB text payloads slowing down the browser
+          const clipped = raw.length > 350_000 ? `${raw.slice(0, 350_000)}\n\n… [Preview truncated at 350 KB — click Download for full file]` : raw;
+          let formatted = clipped;
+          if (kind === 'json') {
+            try {
+              formatted = JSON.stringify(JSON.parse(raw), null, 2);
+              if (formatted.length > 350_000) {
+                formatted = `${formatted.slice(0, 350_000)}\n\n… [Preview truncated at 350 KB — click Download for full file]`;
+              }
+            } catch {
+              formatted = clipped;
+            }
+          } else if (kind === 'xml') {
+            formatted = formatXml(clipped);
+          }
+          if (!cancelled) setTextContent(formatted);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Unable to preview this file.');
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [url, filename, kind]);
+
+  const handleCopy = async () => {
+    if (!textContent) return;
+    try {
+      await navigator.clipboard.writeText(textContent);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard may be blocked in non-HTTPS contexts
+    }
+  };
+
+  if (kind === 'pdf') {
+    return <PdfSurface url={url} pageNumber={pageNumber} />;
+  }
+
+  if (kind === 'image') {
+    return (
+      <div className="flex min-h-[420px] flex-col items-center justify-center bg-[#F8F7F4] p-4">
+        <img
+          src={url}
+          alt={filename}
+          className="max-h-[70vh] max-w-full rounded-lg border border-[#E2DFD7] bg-white object-contain shadow-xs"
+        />
+        <a
+          href={url}
+          download={filename}
+          className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E2DFD7] bg-white px-3 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+        >
+          <Download className="h-3.5 w-3.5" /> Download {badge}
+        </a>
+      </div>
+    );
+  }
+
+  if (kind === 'audio') {
+    return (
+      <div className="flex min-h-[340px] flex-col items-center justify-center gap-4 bg-[#F8F7F4] p-6 text-center">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EFF6FF] text-[#2563EB]">
+          <Music className="h-7 w-7" />
+        </div>
+        <div>
+          <p className="font-display text-sm font-semibold text-[#18181B]">{filename}</p>
+          <p className="mt-0.5 text-xs text-[#52525B]">{badge} Audio File</p>
+        </div>
+        <audio controls preload="metadata" src={url} className="w-full max-w-md" />
+        <a
+          href={url}
+          download={filename}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+        >
+          <Download className="h-3.5 w-3.5" /> Download audio
+        </a>
+      </div>
+    );
+  }
+
+  if (kind === 'video') {
+    return (
+      <div className="flex min-h-[380px] flex-col items-center justify-center gap-3 bg-[#111827] p-4">
+        <video
+          controls
+          playsInline
+          preload="metadata"
+          src={url}
+          className="max-h-[65vh] w-full rounded-lg bg-black"
+        />
+        <div className="flex w-full items-center justify-between text-xs text-zinc-300">
+          <span className="inline-flex items-center gap-1.5 truncate">
+            <Film className="h-3.5 w-3.5 shrink-0" /> {filename}
+          </span>
+          <a
+            href={url}
+            download={filename}
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-white/10 px-2.5 py-1 text-white hover:bg-white/20"
+          >
+            <Download className="h-3 w-3" /> Download
+          </a>
+        </div>
+      </div>
+    );
+  }
+
+  if (kind === 'binary') {
+    return (
+      <div className="flex min-h-[380px] flex-col items-center justify-center gap-3 bg-[#F8F7F4] p-6 text-center">
+        <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-[#E2DFD7] bg-white text-xs font-bold text-[#2563EB]">
+          {badge}
+        </div>
+        <p className="font-display text-base font-semibold text-[#18181B]">{filename}</p>
+        <p className="max-w-xs text-xs text-[#52525B]">
+          Preview is not available for {badge} binary files. Download to open on your device.
+        </p>
+        <a
+          href={url}
+          download={filename}
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+        >
+          <Download className="h-3.5 w-3.5" /> Download file
+        </a>
+      </div>
+    );
+  }
+
+  // Toolbar for document / spreadsheet / code / JSON / XML viewers
+  return (
+    <div className="flex h-full min-h-[460px] flex-col bg-white">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
+        <div className="flex items-center gap-2 min-w-0">
+          {kind === 'xlsx' || kind === 'csv' ? (
+            <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+          ) : kind === 'docx' ? (
+            <FileText className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+          ) : (
+            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+          )}
+          <span className="rounded bg-[#E2DFD7]/70 px-1.5 py-0.5 text-[10px] font-bold text-[#18181B]">
+            {badge}
+          </span>
+          <span className="truncate font-medium text-[#18181B]">{filename}</span>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {(kind === 'json' || kind === 'xml' || kind === 'code') && (
+            <>
+              <button
+                onClick={() => setWrapLines((w) => !w)}
+                title="Toggle line wrap"
+                className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
+                  wrapLines
+                    ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                    : 'border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
+                }`}
+              >
+                <WrapText className="h-3 w-3" /> Wrap
+              </button>
+              <button
+                onClick={handleCopy}
+                className="inline-flex cursor-pointer items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#52525B] hover:text-[#18181B]"
+              >
+                {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
+                {copied ? 'Copied' : 'Copy'}
+              </button>
+            </>
+          )}
+          <a
+            href={url}
+            download={filename}
+            className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#2563EB] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+          >
+            <Download className="h-3 w-3" /> Download
+          </a>
+        </div>
+      </div>
+
+      {loading ? (
+        <div className="flex flex-1 items-center justify-center p-8 text-xs text-[#52525B]">
+          Loading {badge} preview…
+        </div>
+      ) : error ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-8 text-center text-xs text-[#B91C1C]">
+          <p>Could not render preview ({error}).</p>
+          <a
+            href={url}
+            download={filename}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#2563EB] px-3 py-1.5 font-semibold text-white"
+          >
+            <Download className="h-3.5 w-3.5" /> Download original file
+          </a>
+        </div>
+      ) : kind === 'docx' ? (
+        <iframe
+          title={filename}
+          sandbox=""
+          srcDoc={docxHtml}
+          className="h-[520px] w-full flex-1 border-0 bg-white"
+        />
+      ) : kind === 'xlsx' || kind === 'csv' ? (
+        <div className="flex-1 overflow-auto">
+          {tableRows.length === 0 ? (
+            <p className="p-6 text-center text-xs text-[#52525B]">Empty spreadsheet.</p>
+          ) : (
+            <table className="min-w-full border-collapse text-left text-xs">
+              <thead className="sticky top-0 bg-[#F8F7F4] text-[#18181B]">
+                <tr>
+                  <th className="border border-[#E2DFD7] px-2 py-1.5 text-[10px] font-semibold text-[#71717A]">
+                    #
+                  </th>
+                  {tableRows[0].map((cell, ci) => (
+                    <th
+                      key={ci}
+                      className="border border-[#E2DFD7] px-2.5 py-1.5 font-semibold whitespace-nowrap"
+                    >
+                      {cell || `Col ${ci + 1}`}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {tableRows.slice(1).map((row, ri) => (
+                  <tr key={ri} className="even:bg-[#FAFAF8] hover:bg-[#EFF6FF]/40">
+                    <td className="border border-[#E2DFD7] px-2 py-1 text-[10px] text-[#71717A]">
+                      {ri + 1}
+                    </td>
+                    {row.map((cell, ci) => (
+                      <td
+                        key={ci}
+                        className="border border-[#E2DFD7] px-2.5 py-1 text-[#18181B] whitespace-pre-wrap"
+                      >
+                        {cell}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      ) : (
+        <div className="flex-1 overflow-auto bg-[#FAFAFA] p-3 font-mono text-xs leading-relaxed text-[#18181B]">
+          {textContent.split('\n').map((line, i) => (
+            <div key={i} className="flex gap-3">
+              <span className="w-9 shrink-0 select-none text-right text-[10px] text-[#A1A1AA]">
+                {i + 1}
+              </span>
+              <span className={wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'}>
+                {line || ' '}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
