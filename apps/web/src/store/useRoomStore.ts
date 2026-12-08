@@ -225,7 +225,14 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
 
   addOperation: (op) =>
     set((state) => {
-      if (state.operations.some((o) => o.opId === op.opId)) return state;
+      const idx = state.operations.findIndex((o) => o.opId === op.opId);
+      if (idx !== -1) {
+        const existing = state.operations[idx];
+        if (existing.seq === op.seq) return state;
+        const next = [...state.operations];
+        next[idx] = { ...existing, seq: op.seq, payload: op.payload };
+        return { operations: next, connectionState: 'saved' };
+      }
       return { operations: [...state.operations, op], connectionState: 'saved' };
     }),
 

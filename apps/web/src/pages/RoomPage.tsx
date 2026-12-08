@@ -417,6 +417,7 @@ export default function RoomPage() {
             s.updateQuestionResolution(msg.questionId, msg.status);
             break;
           case 'ERROR_PERMISSION_REVOKED':
+            s.markOpUndone(msg.opId);
             s.setBannerNotice(msg.message);
             void enqueuePendingDraft({
               roomId,
