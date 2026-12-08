@@ -41,6 +41,7 @@ export default function ScreenShareSurface({
           ref={videoRef}
           autoPlay
           playsInline
+          controls={!isCreator}
           muted={isCreator}
           className="max-h-[420px] w-full rounded object-contain"
         />

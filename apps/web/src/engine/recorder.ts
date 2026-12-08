@@ -12,8 +12,70 @@ function pickSupportedMimeType(): string {
   return candidates.find((t) => MediaRecorder.isTypeSupported(t)) ?? '';
 }
 
+export async function createScreenShareWithMixedAudio(): Promise<{
+  combinedStream: MediaStream;
+  cleanup: () => void;
+}> {
+  const displayStream = await navigator.mediaDevices.getDisplayMedia({
+    video: {
+      frameRate: { ideal: 15, max: 15 },
+      width: { max: 1920 },
+      height: { max: 1080 },
+    },
+    audio: true,
+  });
+
+  const videoTrack = displayStream.getVideoTracks()[0];
+  if (videoTrack && 'contentHint' in videoTrack) {
+    videoTrack.contentHint = 'detail';
+  }
+
+  let micStream: MediaStream | null = null;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true },
+      video: false,
+    });
+  } catch {
+    // Mic permission declined or unavailable; continue with system audio only
+  }
+
+  const audioContext = new AudioContext();
+  const destination = audioContext.createMediaStreamDestination();
+  let hasAudio = false;
+
+  if (displayStream.getAudioTracks().length > 0) {
+    const sysSrc = audioContext.createMediaStreamSource(displayStream);
+    sysSrc.connect(destination);
+    hasAudio = true;
+  }
+  if (micStream && micStream.getAudioTracks().length > 0) {
+    const micSrc = audioContext.createMediaStreamSource(micStream);
+    micSrc.connect(destination);
+    hasAudio = true;
+  }
+
+  const combinedStream = new MediaStream();
+  displayStream.getVideoTracks().forEach((t) => combinedStream.addTrack(t));
+  if (hasAudio) {
+    destination.stream.getAudioTracks().forEach((t) => combinedStream.addTrack(t));
+  }
+
+  const cleanup = () => {
+    displayStream.getTracks().forEach((t) => t.stop());
+    micStream?.getTracks().forEach((t) => t.stop());
+    if (audioContext.state !== 'closed') {
+      void audioContext.close();
+    }
+  };
+
+  return { combinedStream, cleanup };
+}
+
 export class SessionRecorder {
   private stream: MediaStream | null = null;
+  private ownsStream = false;
+  private cleanupFn: (() => void) | null = null;
   private recorder: MediaRecorder | null = null;
   private chunkIndex = 0;
   private active = false;
@@ -29,20 +91,33 @@ export class SessionRecorder {
   async start() {
     if (this.active) return;
     try {
-      this.stream = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: true,
-      });
+      const { combinedStream, cleanup } = await createScreenShareWithMixedAudio();
+      this.ownsStream = true;
+      this.cleanupFn = cleanup;
+      this.beginRecording(combinedStream);
     } catch {
       this.onError('Recording permission was cancelled or is unsupported.');
-      return;
     }
+  }
 
+  startWithStream(existingStream: MediaStream) {
+    if (this.active) return;
+    this.ownsStream = false;
+    this.cleanupFn = null;
+    this.beginRecording(existingStream);
+  }
+
+  private beginRecording(stream: MediaStream) {
+    this.stream = stream;
     this.active = true;
     this.chunkIndex = 0;
     this.onStatusChange(true);
 
-    this.stream.getVideoTracks()[0].onended = () => this.stop();
+    const videoTrack = stream.getVideoTracks()[0];
+    if (videoTrack && this.ownsStream) {
+      videoTrack.onended = () => this.stop();
+    }
+
     this.maxTimer = window.setTimeout(
       () => this.stop(),
       ROOM_LIMITS.MAX_RECORDING_MINUTES * 60_000
@@ -55,7 +130,7 @@ export class SessionRecorder {
     if (!this.active || !this.stream) return;
     const mimeType = pickSupportedMimeType();
     const recorder = mimeType
-      ? new MediaRecorder(this.stream, { mimeType })
+      ? new MediaRecorder(this.stream, { mimeType, videoBitsPerSecond: 1_500_000 })
       : new MediaRecorder(this.stream);
     this.recorder = recorder;
 
@@ -116,8 +191,11 @@ export class SessionRecorder {
     if (this.recorder && this.recorder.state === 'recording') {
       this.recorder.stop();
     }
-    this.stream?.getTracks().forEach((t) => t.stop());
+    if (this.ownsStream) {
+      this.cleanupFn?.();
+    }
     this.stream = null;
+    this.cleanupFn = null;
     this.onStatusChange(false);
   }
 }

@@ -30,7 +30,7 @@ import {
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import PanelGrid from '../components/PanelGrid';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
-import { SessionRecorder } from '../engine/recorder';
+import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
 import VideoSurface from '../engine/VideoSurface';
 import {
@@ -73,6 +73,7 @@ export default function RoomPage() {
   const [slowDownCount, setSlowDownCount] = useState(0);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const recorderRef = useRef<SessionRecorder | null>(null);
+  const screenCleanupRef = useRef<(() => void) | null>(null);
   const lastSeenSeqRef = useRef<number>(0);
   const wasDisconnectedRef = useRef<boolean>(false);
 
@@ -455,16 +456,39 @@ export default function RoomPage() {
 
   const startScreenShare = async () => {
     try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const { combinedStream: stream, cleanup } = await createScreenShareWithMixedAudio();
+      screenCleanupRef.current = cleanup;
       setScreenStream(stream);
       setIsScreenShareActive(true);
       sendWs({ type: 'SCREEN_SHARE_STATE', active: true });
+
+      // Automatically record screen share + mixed audio to R2 so students can download it
+      if (!recorderRef.current) {
+        recorderRef.current = new SessionRecorder(
+          roomId,
+          (active) => setIsRecording(active),
+          (msg) => store.setBannerNotice(msg)
+        );
+      }
+      recorderRef.current.startWithStream(stream);
 
       const viewers = admittedParticipants.filter((p) => p.id !== store.me?.id);
       for (const viewer of viewers) {
         const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
         peersRef.current.set(viewer.id, pc);
-        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+        stream.getTracks().forEach((track) => {
+          const sender = pc.addTrack(track, stream);
+          if (track.kind === 'video') {
+            const params = sender.getParameters();
+            if (!params.encodings || params.encodings.length === 0) {
+              params.encodings = [{}];
+            }
+            params.encodings[0].maxBitrate = 1_500_000;
+            params.encodings[0].maxFramerate = 15;
+            (params as any).degradationPreference = 'maintain-resolution';
+            void sender.setParameters(params).catch(() => {});
+          }
+        });
         pc.onicecandidate = (ev) => {
           if (ev.candidate) {
             sendWs({
@@ -492,6 +516,9 @@ export default function RoomPage() {
   };
 
   const stopScreenShare = () => {
+    recorderRef.current?.stop();
+    screenCleanupRef.current?.();
+    screenCleanupRef.current = null;
     screenStream?.getTracks().forEach((t) => t.stop());
     setScreenStream(null);
     setIsScreenShareActive(false);
