@@ -10,12 +10,16 @@ import {
   FileText,
   Film,
   Music,
+  Play,
   Plus,
   RotateCcw,
   Sparkles,
+  Terminal,
   WrapText,
+  X,
 } from 'lucide-react';
 import PdfSurface from './PdfSurface';
+import { canRunFile, runCodeInBrowser, type CodeRunResult } from './code-runner';
 import { useSmoothScrollSync, type ScrollSyncTarget } from '../hooks/useSmoothScrollSync';
 
 interface UniversalFileSurfaceProps {
@@ -237,6 +241,20 @@ export default function UniversalFileSurface({
   const [formatError, setFormatError] = useState<string | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
   const [copied, setCopied] = useState(false);
+  const runnableLang = canRunFile(filename);
+  const [isRunning, setIsRunning] = useState(false);
+  const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
+
+  const handleRunCode = async () => {
+    if (!runnableLang || isRunning) return;
+    setIsRunning(true);
+    try {
+      const result = await runCodeInBrowser(runnableLang, textContent);
+      setRunResult(result);
+    } finally {
+      setIsRunning(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -249,6 +267,7 @@ export default function UniversalFileSurface({
     setOriginalRows([]);
     setTableRows([]);
     setDocxHtml('');
+    setRunResult(null);
 
     if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'pdf' || kind === 'binary') {
       setLoading(false);
@@ -576,6 +595,18 @@ export default function UniversalFileSurface({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {runnableLang && (
+            <button
+              onClick={() => void handleRunCode()}
+              disabled={isRunning || loading}
+              title={`Run ${runnableLang.toUpperCase()} directly in browser`}
+              className="inline-flex cursor-pointer items-center gap-1 rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+            >
+              <Play className="h-3 w-3" />
+              {isRunning ? 'Running…' : 'Run'}
+            </button>
+          )}
+
           <button
             onClick={() => setIsEditing((e) => !e)}
             className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
@@ -795,6 +826,35 @@ export default function UniversalFileSurface({
               </span>
             </div>
           ))}
+        </div>
+      )}
+
+      {runResult && (
+        <div className="border-t border-[#E2DFD7] bg-[#18181B] text-zinc-100">
+          <div className="flex items-center justify-between border-b border-white/10 px-3 py-1 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
+              <Terminal className="h-3.5 w-3.5" />
+              Output ({runnableLang?.toUpperCase()} · {runResult.durationMs}ms)
+            </span>
+            <button
+              onClick={() => setRunResult(null)}
+              title="Close output console"
+              className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="max-h-52 overflow-auto p-3 font-mono text-xs leading-relaxed">
+            {runResult.stdout && (
+              <pre className="whitespace-pre-wrap text-zinc-100">{runResult.stdout}</pre>
+            )}
+            {runResult.stderr && (
+              <pre className="whitespace-pre-wrap text-rose-400">{runResult.stderr}</pre>
+            )}
+            {!runResult.stdout && !runResult.stderr && (
+              <span className="text-zinc-400">Finished with no output.</span>
+            )}
+          </div>
         </div>
       )}
     </div>
