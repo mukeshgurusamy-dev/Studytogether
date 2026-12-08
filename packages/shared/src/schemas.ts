@@ -23,7 +23,7 @@ export const JoinRoomRequestSchema = z.object({
   passcode: z.string().length(ROOM_LIMITS.PASSCODE_LENGTH),
 });
 
-export const DocumentKindSchema = z.enum(['whiteboard', 'pdf', 'image', 'video']);
+export const DocumentKindSchema = z.enum(['whiteboard', 'pdf', 'image', 'video', 'other']);
 export type DocumentKind = z.infer<typeof DocumentKindSchema>;
 
 export const ParticipantRoleSchema = z.enum(['creator', 'editor', 'viewer']);
@@ -101,8 +101,8 @@ export const RequestUploadUrlSchema = z.object({
 });
 
 export const RegisterDocumentSchema = z.object({
-  kind: z.enum(['pdf', 'image', 'video']),
-  slotIndex: z.number().int().min(1).max(5),
+  kind: z.enum(['pdf', 'image', 'video', 'other']),
+  slotIndex: z.number().int().min(1).max(10),
   title: z.string().trim().min(1).max(180),
   r2Key: z.string().min(1).max(300),
   pageCount: z.number().int().min(1).max(2000).default(1),

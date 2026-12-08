@@ -1,0 +1,55 @@
+import { Download, FileText } from 'lucide-react';
+
+interface AttachmentPreviewProps {
+  roomId: string;
+  r2Key: string;
+}
+
+export default function AttachmentPreview({ roomId, r2Key }: AttachmentPreviewProps) {
+  const url = `/api/rooms/${roomId}/media?key=${encodeURIComponent(r2Key)}`;
+  const rawName = r2Key.split('/').pop() ?? 'attachment';
+  // Strip leading UUID prefix if present
+  const displayName = rawName.replace(/^[0-9a-f-]{36}-/i, '');
+  const lower = displayName.toLowerCase();
+
+  if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(lower)) {
+    return (
+      <a href={url} target="_blank" rel="noreferrer" className="mt-2 block">
+        <img
+          src={url}
+          alt={displayName}
+          className="max-h-40 rounded border border-[#E2DFD7] object-contain"
+        />
+      </a>
+    );
+  }
+
+  if (/\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(lower)) {
+    return (
+      <div className="mt-2 rounded border border-[#E2DFD7] bg-white p-2">
+        <p className="mb-1 truncate text-[11px] font-medium text-[#52525B]">{displayName}</p>
+        <audio controls src={url} className="h-8 w-full" />
+      </div>
+    );
+  }
+
+  if (/\.(mp4|webm|mov|mkv)$/i.test(lower)) {
+    return (
+      <div className="mt-2 rounded border border-[#E2DFD7] bg-black p-1">
+        <video controls playsInline src={url} className="max-h-44 w-full rounded" />
+      </div>
+    );
+  }
+
+  return (
+    <a
+      href={url}
+      download={displayName}
+      className="mt-2 inline-flex max-w-full items-center gap-2 rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+    >
+      <FileText className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+      <span className="truncate">{displayName}</span>
+      <Download className="h-3 w-3 shrink-0 text-[#52525B]" />
+    </a>
+  );
+}

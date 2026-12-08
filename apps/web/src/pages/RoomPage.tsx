@@ -28,6 +28,7 @@ import {
   Video as VideoIcon,
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
+import AttachmentPreview from '../components/AttachmentPreview';
 import PanelGrid from '../components/PanelGrid';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
 import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
@@ -58,6 +59,7 @@ export default function RoomPage() {
   const [pendingAttachmentKey, setPendingAttachmentKey] = useState<string | null>(null);
   const [replyTarget, setReplyTarget] = useState<string | null>(null);
   const [replyBody, setReplyBody] = useState('');
+  const [replyAttachmentKey, setReplyAttachmentKey] = useState<string | null>(null);
   const [myNoteText, setMyNoteText] = useState('');
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
@@ -279,7 +281,7 @@ export default function RoomPage() {
 
   const handleUploadMaterial = async (
     e: React.ChangeEvent<HTMLInputElement>,
-    kind: 'pdf' | 'image' | 'video'
+    kind: 'pdf' | 'image' | 'video' | 'other'
   ) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -288,7 +290,9 @@ export default function RoomPage() {
         ? ROOM_LIMITS.MAX_PDF_BYTES
         : kind === 'image'
         ? ROOM_LIMITS.MAX_IMAGE_BYTES
-        : ROOM_LIMITS.MAX_VIDEO_BYTES;
+        : kind === 'video'
+        ? ROOM_LIMITS.MAX_VIDEO_BYTES
+        : ROOM_LIMITS.MAX_OTHER_BYTES;
     if (file.size > maxBytes) {
       store.setBannerNotice(`File exceeds ${maxBytes / (1024 * 1024)} MB limit.`);
       return;
@@ -301,7 +305,9 @@ export default function RoomPage() {
         ? ROOM_LIMITS.MAX_PDF_SLOTS
         : kind === 'image'
         ? ROOM_LIMITS.MAX_IMAGE_SLOTS
-        : ROOM_LIMITS.MAX_VIDEO_SLOTS
+        : kind === 'video'
+        ? ROOM_LIMITS.MAX_VIDEO_SLOTS
+        : ROOM_LIMITS.MAX_OTHER_SLOTS
     );
 
     const uploadRes = await fetch(
@@ -365,21 +371,32 @@ export default function RoomPage() {
     if (store.tool === 'ask_pin') store.setTool('pen');
   };
 
-  const handleUploadAttachment = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleUploadAttachment = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'question' | 'reply' = 'question'
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (file.size > ROOM_LIMITS.MAX_OTHER_BYTES) {
+      store.setBannerNotice('Attachment exceeds 25 MB limit.');
+      return;
+    }
     const res = await fetch(
       `/api/rooms/${roomId}/media?kind=attachment&filename=${encodeURIComponent(file.name)}`,
       {
         method: 'PUT',
         credentials: 'include',
-        headers: { 'Content-Type': file.type || 'image/png' },
+        headers: { 'Content-Type': file.type || 'application/octet-stream' },
         body: file,
       }
     );
     if (res.ok) {
       const { r2Key } = await res.json();
-      setPendingAttachmentKey(r2Key);
+      if (target === 'reply') {
+        setReplyAttachmentKey(r2Key);
+      } else {
+        setPendingAttachmentKey(r2Key);
+      }
     }
   };
 
@@ -664,6 +681,14 @@ export default function RoomPage() {
                   accept="video/*"
                   className="hidden"
                   onChange={(e) => handleUploadMaterial(e, 'video')}
+                />
+              </label>
+              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                <Upload className="mr-1 inline h-3 w-3" /> Others
+                <input
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => handleUploadMaterial(e, 'other')}
                 />
               </label>
             </>
@@ -996,11 +1021,7 @@ export default function RoomPage() {
                         </div>
                         <p className="mt-1.5 text-sm text-[#18181B]">{q.body}</p>
                         {q.attachment_r2_key && (
-                          <img
-                            src={`/api/rooms/${roomId}/media?key=${encodeURIComponent(q.attachment_r2_key)}`}
-                            alt="Attached sketch"
-                            className="mt-2 max-h-36 rounded border border-[#E2DFD7] object-contain"
-                          />
+                          <AttachmentPreview roomId={roomId} r2Key={q.attachment_r2_key} />
                         )}
 
                         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1033,11 +1054,16 @@ export default function RoomPage() {
                         </div>
 
                         {qReplies.length > 0 && (
-                          <div className="mt-2 space-y-1 border-t border-[#E2DFD7] pt-2">
+                          <div className="mt-2 space-y-1.5 border-t border-[#E2DFD7] pt-2">
                             {qReplies.map((r) => (
-                              <p key={r.id} className="text-[#52525B]">
-                                <strong className="text-[#18181B]">{r.author_display}:</strong> {r.body}
-                              </p>
+                              <div key={r.id} className="text-[#52525B]">
+                                <p>
+                                  <strong className="text-[#18181B]">{r.author_display}:</strong> {r.body}
+                                </p>
+                                {r.attachment_r2_key && (
+                                  <AttachmentPreview roomId={roomId} r2Key={r.attachment_r2_key} />
+                                )}
+                              </div>
                             ))}
                           </div>
                         )}
@@ -1046,25 +1072,40 @@ export default function RoomPage() {
                           <form
                             onSubmit={(e) => {
                               e.preventDefault();
-                              if (!replyBody.trim()) return;
+                              if (!replyBody.trim() && !replyAttachmentKey) return;
                               sendWs({
                                 type: 'QUESTION_REPLY',
                                 questionId: q.id,
-                                body: replyBody,
+                                body: replyBody.trim() || 'Attached file',
                                 isAnonymous: false,
+                                attachmentR2Key: replyAttachmentKey,
                               });
                               setReplyBody('');
+                              setReplyAttachmentKey(null);
                               setReplyTarget(null);
                             }}
-                            className="mt-2 flex gap-1"
+                            className="mt-2 space-y-1.5"
                           >
-                            <input
-                              value={replyBody}
-                              onChange={(e) => setReplyBody(e.target.value)}
-                              placeholder="Write a reply..."
-                              className="flex-1 rounded border border-[#E2DFD7] bg-white px-2 py-1 text-xs"
-                            />
-                            <button className="rounded bg-[#2563EB] px-2.5 py-1 text-white">Send</button>
+                            {replyAttachmentKey && (
+                              <p className="text-[11px] text-[#15803D]">File attached to reply</p>
+                            )}
+                            <div className="flex gap-1">
+                              <input
+                                value={replyBody}
+                                onChange={(e) => setReplyBody(e.target.value)}
+                                placeholder="Write a reply..."
+                                className="flex-1 rounded border border-[#E2DFD7] bg-white px-2 py-1 text-xs"
+                              />
+                              <label className="cursor-pointer rounded border border-[#E2DFD7] bg-white px-2 py-1 text-[11px] font-medium hover:bg-[#F1EFEA]">
+                                + File
+                                <input
+                                  type="file"
+                                  className="hidden"
+                                  onChange={(e) => handleUploadAttachment(e, 'reply')}
+                                />
+                              </label>
+                              <button className="rounded bg-[#2563EB] px-2.5 py-1 text-white">Send</button>
+                            </div>
                           </form>
                         )}
                       </div>
@@ -1084,7 +1125,7 @@ export default function RoomPage() {
                     </p>
                   )}
                   {pendingAttachmentKey && (
-                    <p className="text-[11px] text-[#15803D]">Sketch attachment ready</p>
+                    <p className="text-[11px] text-[#15803D]">File attachment ready</p>
                   )}
                   <textarea
                     rows={2}
@@ -1104,12 +1145,11 @@ export default function RoomPage() {
                         Anonymous
                       </label>
                       <label className="cursor-pointer rounded border border-[#E2DFD7] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]">
-                        + Sketch
+                        + Any file
                         <input
                           type="file"
-                          accept="image/*"
                           className="hidden"
-                          onChange={handleUploadAttachment}
+                          onChange={(e) => handleUploadAttachment(e, 'question')}
                         />
                       </label>
                       {myNoteText.trim() && (

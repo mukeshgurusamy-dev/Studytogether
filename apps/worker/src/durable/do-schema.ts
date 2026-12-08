@@ -16,7 +16,7 @@ export const participants = sqliteTable('participants', {
 
 export const documents = sqliteTable('documents', {
   id: text('id').primaryKey(),
-  kind: text('kind', { enum: ['whiteboard', 'pdf', 'image', 'video'] }).notNull(),
+  kind: text('kind', { enum: ['whiteboard', 'pdf', 'image', 'video', 'other'] }).notNull(),
   slotIndex: integer('slot_index').notNull(),
   version: integer('version').notNull().default(1),
   title: text('title').notNull(),

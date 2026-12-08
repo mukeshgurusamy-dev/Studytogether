@@ -137,6 +137,19 @@ export default function PanelGrid({
                       url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                       alt={doc.title}
                     />
+                  ) : doc.kind === 'other' && doc.r2_key ? (
+                    <div className="flex h-[460px] flex-col items-center justify-center gap-3 bg-[#F8F7F4] p-6 text-center">
+                      <p className="font-display text-base font-semibold text-[#18181B]">
+                        {doc.title}
+                      </p>
+                      <a
+                        href={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
+                        download={doc.title}
+                        className="rounded-md bg-[#2563EB] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                      >
+                        Download shared file
+                      </a>
+                    </div>
                   ) : (
                     <div className="h-[460px] w-full bg-white" />
                   )}

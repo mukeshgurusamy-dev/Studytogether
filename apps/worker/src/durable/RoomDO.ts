@@ -229,7 +229,7 @@ export class RoomDO extends DurableObject<Env> {
 
   async registerDocument(params: {
     participantId: string;
-    kind: 'pdf' | 'image' | 'video';
+    kind: 'pdf' | 'image' | 'video' | 'other';
     slotIndex: number;
     title: string;
     r2Key: string;
