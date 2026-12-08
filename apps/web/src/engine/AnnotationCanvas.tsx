@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import RBush from 'rbush';
 import { ROOM_LIMITS } from '@studytogether/shared';
 import { useRoomStore, type RoomOperation } from '../store/useRoomStore';
@@ -52,12 +52,34 @@ export default function AnnotationCanvas({
 
   const operations = useRoomStore((s) => s.operations);
   const questions = useRoomStore((s) => s.questions);
+  const activeTool = useRoomStore((s) => s.tool);
 
-  const pageOps = operations.filter(
-    (o) => o.docId === docId && o.docVersion === docVersion && o.page === page
+  // Keep latest callbacks in refs so parent re-renders (e.g. remote cursor ticks)
+  // never tear down the 120Hz rAF loop or wipe the active canvas.
+  const onCommitOpRef = useRef(onCommitOp);
+  const onCursorMoveRef = useRef(onCursorMove);
+  const onAskPinRef = useRef(onAskPin);
+  onCommitOpRef.current = onCommitOp;
+  onCursorMoveRef.current = onCursorMove;
+  onAskPinRef.current = onAskPin;
+
+  const pageOps = useMemo(
+    () =>
+      operations.filter(
+        (o) => o.docId === docId && o.docVersion === docVersion && o.page === page
+      ),
+    [operations, docId, docVersion, page]
   );
-  const pageQuestions = questions.filter(
-    (q) => q.doc_id === docId && q.doc_version === docVersion && q.page === page && q.anchor_x !== null
+  const pageQuestions = useMemo(
+    () =>
+      questions.filter(
+        (q) =>
+          q.doc_id === docId &&
+          q.doc_version === docVersion &&
+          q.page === page &&
+          q.anchor_x !== null
+      ),
+    [questions, docId, docVersion, page]
   );
 
   // Redraw static layer & rebuild RBush spatial index only when committed ops change
@@ -241,7 +263,7 @@ export default function AnnotationCanvas({
       const pt = normalize(e.clientX, e.clientY, e.pressure);
 
       if (tool === 'ask_pin') {
-        onAskPin(pt[0], pt[1]);
+        onAskPinRef.current(pt[0], pt[1]);
         return;
       }
       if (!canEdit) return;
@@ -254,7 +276,7 @@ export default function AnnotationCanvas({
           maxY: pt[1] + 0.02,
         });
         if (hits.length > 0) {
-          onCommitOp({
+          onCommitOpRef.current({
             opId: crypto.randomUUID(),
             docId,
             docVersion,
@@ -277,7 +299,7 @@ export default function AnnotationCanvas({
         const text = window.prompt('Enter label text:');
         if (text && text.trim()) {
           const { color } = useRoomStore.getState();
-          onCommitOp({
+          onCommitOpRef.current({
             opId: crypto.randomUUID(),
             docId,
             docVersion,
@@ -296,7 +318,7 @@ export default function AnnotationCanvas({
 
       if ((canEdit || tool === 'laser') && now - lastCursorSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
         lastCursorSentRef.current = now;
-        onCursorMove(pt[0], pt[1], tool === 'laser');
+        onCursorMoveRef.current(pt[0], pt[1], tool === 'laser');
       }
 
       if (!isDrawingRef.current) return;
@@ -320,7 +342,7 @@ export default function AnnotationCanvas({
         const end = shapeEndRef.current;
         shapeStartRef.current = null;
         shapeEndRef.current = null;
-        onCommitOp({
+        onCommitOpRef.current({
           opId: crypto.randomUUID(),
           docId,
           docVersion,
@@ -335,7 +357,7 @@ export default function AnnotationCanvas({
       currentPointsRef.current = [];
       if (pts.length === 0) return;
 
-      onCommitOp({
+      onCommitOpRef.current({
         opId: crypto.randomUUID(),
         docId,
         docVersion,
@@ -355,7 +377,22 @@ export default function AnnotationCanvas({
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
     };
-  }, [canEdit, docId, docVersion, page, onCommitOp, onCursorMove, onAskPin]);
+  }, [canEdit, docId, docVersion, page]);
+
+  const cursorClass =
+    activeTool === 'ask_pin'
+      ? 'cursor-crosshair'
+      : !canEdit
+      ? 'cursor-default'
+      : activeTool === 'select'
+      ? 'cursor-grab active:cursor-grabbing'
+      : activeTool === 'text'
+      ? 'cursor-text'
+      : activeTool === 'eraser'
+      ? 'cursor-cell'
+      : activeTool === 'laser'
+      ? 'cursor-pointer'
+      : 'cursor-crosshair';
 
   return (
     <div
@@ -364,7 +401,7 @@ export default function AnnotationCanvas({
       style={{ touchAction: 'none' }}
     >
       <canvas ref={staticCanvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
-      <canvas ref={activeCanvasRef} className="absolute inset-0 h-full w-full cursor-crosshair" />
+      <canvas ref={activeCanvasRef} className={`absolute inset-0 h-full w-full ${cursorClass}`} />
 
       {/* Spatial Question Pins */}
       {pageQuestions.map((q, idx) => (
