@@ -653,27 +653,32 @@ export default function RoomPage() {
           )}
         </div>
 
-        {/* Document Switcher (Whiteboard + 3 PDFs + 5 Images) */}
-        <div className="hidden items-center gap-1.5 md:flex">
-          {store.documents.map((doc) => (
-            <button
-              key={doc.id}
-              onClick={() => {
-                store.setActiveView(doc.id, 1);
-                handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
-                if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
-              }}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                activeDoc.id === doc.id
-                  ? 'bg-[#18181B] text-white'
-                  : 'bg-[#F1EFEA] text-[#52525B] hover:text-[#18181B]'
-              }`}
-            >
-              {doc.kind === 'whiteboard'
-                ? 'Whiteboard'
-                : `${doc.kind.toUpperCase()} ${doc.slot_index}`}
-            </button>
-          ))}
+        {/* Unified Numbered Class Materials Strip */}
+        <div className="flex items-center gap-1.5 overflow-x-auto max-w-[45vw] sm:max-w-md py-1">
+          {store.documents.map((doc, idx) => {
+            const isLive = activeDoc.id === doc.id;
+            return (
+              <button
+                key={doc.id}
+                onClick={() => {
+                  store.setActiveView(doc.id, 1);
+                  handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
+                  if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
+                }}
+                title={doc.title}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
+                  isLive
+                    ? 'bg-[#18181B] text-white'
+                    : 'bg-[#F1EFEA] text-[#52525B] hover:text-[#18181B]'
+                }`}
+              >
+                <span className="truncate max-w-[110px]">
+                  {idx + 1}. {doc.kind === 'whiteboard' ? 'Whiteboard' : doc.title}
+                </span>
+                {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+              </button>
+            );
+          })}
           {canEdit && (
             <>
               <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">

@@ -59,16 +59,18 @@ export default function PanelGrid({
 
   return (
     <div className={`grid gap-3 h-full ${gridClass}`}>
-      {visiblePanels.map((panel) => {
+      {visiblePanels.map((panel, idx) => {
         const doc = documents.find((d) => d.id === panel.docId) ?? documents[0];
         if (!doc) return null;
         const isMediaViewOnly = doc.kind === 'video';
         const isFocused = focusedPanelId === panel.panelId;
+        // On mobile (<768px), enforce Single-Focus Stage to prevent split-attention overload
+        const mobileVisibilityClass = !focusedPanelId && idx > 0 ? 'hidden md:flex' : 'flex';
 
         return (
           <div
             key={panel.panelId}
-            className="flex flex-col overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-xs min-h-[320px]"
+            className={`${mobileVisibilityClass} flex-col overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-xs min-h-[320px]`}
           >
             {/* Panel Header */}
             <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
