@@ -118,6 +118,8 @@ export default function RoomPage() {
     file: PrivateFileRecord;
     objectUrl: string;
   } | null>(null);
+  const openPrivateFileRef = useRef(openPrivateFile);
+  openPrivateFileRef.current = openPrivateFile;
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
   const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
   const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
@@ -490,6 +492,29 @@ export default function RoomPage() {
       wsRef.current?.close();
     };
   }, [roomId, navigate]);
+
+  // Clean up media streams, recorder, SpeechRecognition, peer connections, and private object URLs on unmount
+  useEffect(() => {
+    return () => {
+      if (openPrivateFileRef.current) {
+        URL.revokeObjectURL(openPrivateFileRef.current.objectUrl);
+      }
+      recorderRef.current?.stop();
+      if (speechRef.current) {
+        const rec = speechRef.current;
+        speechRef.current = null;
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
+      }
+      screenCleanupRef.current?.();
+      screenCleanupRef.current = null;
+      peersRef.current.forEach((pc) => pc.close());
+      peersRef.current.clear();
+    };
+  }, []);
 
   const handleAddPrivateFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
