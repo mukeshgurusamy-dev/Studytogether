@@ -12,6 +12,17 @@ interface WsAttachment {
   role: 'creator' | 'editor' | 'viewer';
 }
 
+interface StoredPoll {
+  id: string;
+  question: string;
+  options: string[];
+  votes: Record<string, number>;
+  revealed: boolean;
+  correctIndex: number | null;
+  closed: boolean;
+  createdAt: number;
+}
+
 export class RoomDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private slowDownSet = new Set<string>();
@@ -544,6 +555,7 @@ export class RoomDO extends DurableObject<Env> {
       timer: timerRaw
         ? JSON.parse(timerRaw)
         : { mode: 'focus', running: false, remainingSec: 25 * 60, durationSec: 25 * 60, updatedAt: Date.now() },
+      polls: this.serializePolls(viewerId),
       operations,
       questions: questions.map((q) => ({
         ...q,
@@ -1237,6 +1249,106 @@ export class RoomDO extends DurableObject<Env> {
         this.saveJsonMeta('state:timer', timer);
         this.broadcastAdmitted({ type: 'TIMER_UPDATED', timer });
         break;
+      }
+      case 'POLL_CREATE': {
+        if (sender.role !== 'creator' && !sender.can_edit) return;
+        const polls = this.loadJsonMeta<StoredPoll[]>('state:polls', []);
+        const nextPoll: StoredPoll = {
+          id: crypto.randomUUID(),
+          question: msg.question,
+          options: msg.options,
+          votes: {},
+          revealed: false,
+          correctIndex: null,
+          closed: false,
+          createdAt: Date.now(),
+        };
+        polls.unshift(nextPoll);
+        this.saveJsonMeta('state:polls', polls.slice(0, 20));
+        this.broadcastPolls('created');
+        break;
+      }
+      case 'POLL_VOTE': {
+        const polls = this.loadJsonMeta<StoredPoll[]>('state:polls', []);
+        const target = polls.find((p) => p.id === msg.pollId && !p.closed);
+        if (!target || msg.optionIndex >= target.options.length) return;
+        target.votes[sender.id] = msg.optionIndex;
+        this.saveJsonMeta('state:polls', polls);
+        this.broadcastPolls('voted');
+        break;
+      }
+      case 'POLL_REVEAL': {
+        if (sender.role !== 'creator' && !sender.can_edit) return;
+        const polls = this.loadJsonMeta<StoredPoll[]>('state:polls', []);
+        const target = polls.find((p) => p.id === msg.pollId);
+        if (!target) return;
+        target.revealed = true;
+        target.correctIndex = msg.correctIndex ?? null;
+        this.saveJsonMeta('state:polls', polls);
+        this.broadcastPolls('revealed');
+        break;
+      }
+      case 'POLL_CLOSE': {
+        if (sender.role !== 'creator' && !sender.can_edit) return;
+        const polls = this.loadJsonMeta<StoredPoll[]>('state:polls', []);
+        const target = polls.find((p) => p.id === msg.pollId);
+        if (!target) return;
+        target.closed = true;
+        this.saveJsonMeta('state:polls', polls);
+        this.broadcastPolls('closed');
+        break;
+      }
+    }
+  }
+
+  private serializePolls(viewerId: string) {
+    const polls = this.loadJsonMeta<StoredPoll[]>('state:polls', []);
+    return polls.map((p) => {
+      const counts = p.options.map(() => 0);
+      let totalVotes = 0;
+      for (const optIdx of Object.values(p.votes)) {
+        if (optIdx >= 0 && optIdx < counts.length) {
+          counts[optIdx]++;
+          totalVotes++;
+        }
+      }
+      const myVote = typeof p.votes[viewerId] === 'number' ? p.votes[viewerId] : null;
+      return {
+        id: p.id,
+        question: p.question,
+        options: p.options,
+        counts,
+        totalVotes,
+        myVote,
+        revealed: p.revealed,
+        correctIndex: p.revealed ? p.correctIndex : null,
+        closed: p.closed,
+        createdAt: p.createdAt,
+      };
+    });
+  }
+
+  private broadcastPolls(event: string) {
+    const admittedIds = new Set(
+      this.sql
+        .exec<{ id: string }>("SELECT id FROM participants WHERE status = 'admitted'")
+        .toArray()
+        .map((r) => r.id)
+    );
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att && admittedIds.has(att.participantId)) {
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'POLLS_UPDATED',
+              event,
+              polls: this.serializePolls(att.participantId),
+            })
+          );
+        } catch {
+          // ignore
+        }
       }
     }
   }

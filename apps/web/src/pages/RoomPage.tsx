@@ -39,6 +39,7 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import AttachmentPreview from '../components/AttachmentPreview';
+import ConceptPollPanel, { type ConceptPollItem } from '../components/ConceptPollPanel';
 import FocusPomodoroBar, { formatTimerClock, type SyncedTimerState } from '../components/FocusPomodoroBar';
 import NotificationToasts, { playNotificationChime, type RoomToast } from '../components/NotificationToasts';
 import PanelGrid from '../components/PanelGrid';
@@ -118,6 +119,7 @@ export default function RoomPage() {
   const [privateNotesMap, setPrivateNotesMap] = useState<Record<string, string>>({});
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
+  const [polls, setPolls] = useState<ConceptPollItem[]>([]);
   const [privateFiles, setPrivateFiles] = useState<PrivateFileRecord[]>([]);
   const [openPrivateFile, setOpenPrivateFile] = useState<{
     file: PrivateFileRecord;
@@ -235,6 +237,9 @@ export default function RoomPage() {
             setIsScreenShareActive(Boolean(msg.state.screenShare?.active));
             if (msg.state.timer) {
               setTimerState(msg.state.timer);
+            }
+            if (Array.isArray(msg.state.polls)) {
+              setPolls(msg.state.polls);
             }
             const maxOp = (msg.state.operations ?? []).reduce((m: number, o: any) => Math.max(m, o.seq), 0);
             const maxQ = (msg.state.questions ?? []).reduce((m: number, q: any) => Math.max(m, q.seq), 0);
@@ -472,6 +477,23 @@ export default function RoomPage() {
             if (msg.timer) {
               timerDoneChimeRef.current = false;
               setTimerState(msg.timer);
+            }
+            break;
+          case 'POLLS_UPDATED':
+            if (Array.isArray(msg.polls)) {
+              setPolls(msg.polls);
+              if (msg.event === 'created' && msg.polls[0]) {
+                if (drawerTabRef.current !== 'qa') setUnreadQaCount((c) => c + 1);
+                pushToast(
+                  {
+                    kind: 'question',
+                    title: 'New Concept Check Poll',
+                    body: msg.polls[0].question,
+                    actionTab: 'qa',
+                  },
+                  'normal'
+                );
+              }
             }
             break;
           case 'BANNER_NOTICE':
@@ -1854,6 +1876,20 @@ export default function RoomPage() {
 
             {drawerTab === 'qa' && (
               <div className="flex flex-1 flex-col overflow-hidden p-3">
+                <ConceptPollPanel
+                  polls={polls}
+                  canManage={isCreator || canEdit}
+                  onCreatePoll={(question, options) =>
+                    sendWs({ type: 'POLL_CREATE', question, options })
+                  }
+                  onVote={(pollId, optionIndex) =>
+                    sendWs({ type: 'POLL_VOTE', pollId, optionIndex })
+                  }
+                  onReveal={(pollId, correctIndex) =>
+                    sendWs({ type: 'POLL_REVEAL', pollId, correctIndex })
+                  }
+                  onClosePoll={(pollId) => sendWs({ type: 'POLL_CLOSE', pollId })}
+                />
                 <div className="mb-2 flex gap-1 text-[11px] font-medium">
                   {(['unanswered', 'supported', 'mine'] as const).map((f) => (
                     <button

@@ -186,6 +186,25 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     remainingSec: z.number().int().min(0).max(7200),
     durationSec: z.number().int().min(60).max(7200),
   }),
+  z.object({
+    type: z.literal('POLL_CREATE'),
+    question: z.string().trim().min(2).max(300),
+    options: z.array(z.string().trim().min(1).max(120)).min(2).max(5),
+  }),
+  z.object({
+    type: z.literal('POLL_VOTE'),
+    pollId: z.string().min(1),
+    optionIndex: z.number().int().min(0).max(4),
+  }),
+  z.object({
+    type: z.literal('POLL_REVEAL'),
+    pollId: z.string().min(1),
+    correctIndex: z.number().int().min(0).max(4).nullable().optional(),
+  }),
+  z.object({
+    type: z.literal('POLL_CLOSE'),
+    pollId: z.string().min(1),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;
