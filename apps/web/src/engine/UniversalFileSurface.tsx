@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  ScanText,
   Sparkles,
   Terminal,
   WrapText,
@@ -21,6 +22,7 @@ import {
 import PdfSurface from './PdfSurface';
 import RichMathText from '../components/RichMathText';
 import { canRunFile, runCodeInBrowser, type CodeRunResult } from './code-runner';
+import { extractTextFromImageUrl } from './ocr-helper';
 import { useSmoothScrollSync, type ScrollSyncTarget } from '../hooks/useSmoothScrollSync';
 
 interface UniversalFileSurfaceProps {
@@ -258,6 +260,21 @@ export default function UniversalFileSurface({
   const runnableLang = canRunFile(filename);
   const [isRunning, setIsRunning] = useState(false);
   const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
+  const [ocrProgress, setOcrProgress] = useState<number | null>(null);
+  const [ocrText, setOcrText] = useState<string | null>(null);
+
+  const handleScanImageOcr = async () => {
+    if (ocrProgress !== null) return;
+    setOcrProgress(0);
+    try {
+      const text = await extractTextFromImageUrl(url, setOcrProgress);
+      setOcrText(text || 'No readable text detected in this image.');
+    } catch (err) {
+      setOcrText(err instanceof Error ? `OCR failed: ${err.message}` : 'OCR failed.');
+    } finally {
+      setOcrProgress(null);
+    }
+  };
 
   const handleRunCode = async () => {
     if (!runnableLang || isRunning) return;
@@ -284,6 +301,8 @@ export default function UniversalFileSurface({
     setMermaidSvg('');
     setMermaidError(null);
     setRunResult(null);
+    setOcrText(null);
+    setOcrProgress(null);
 
     if (kind === 'image' || kind === 'audio' || kind === 'video' || kind === 'pdf' || kind === 'binary') {
       setLoading(false);
@@ -532,13 +551,47 @@ export default function UniversalFileSurface({
           alt={filename}
           className="max-h-[70vh] max-w-full rounded-lg border border-[#E2DFD7] bg-white object-contain shadow-xs"
         />
-        <a
-          href={url}
-          download={filename}
-          className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E2DFD7] bg-white px-3 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F1EFEA]"
-        >
-          <Download className="h-3.5 w-3.5" /> Download {badge}
-        </a>
+        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+          <button
+            onClick={() => void handleScanImageOcr()}
+            disabled={ocrProgress !== null}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E2DFD7] bg-white px-3 py-1.5 text-xs font-semibold text-[#2563EB] hover:bg-[#EFF6FF] disabled:opacity-50"
+          >
+            <ScanText className="h-3.5 w-3.5" />
+            {ocrProgress !== null ? `Scanning… ${ocrProgress}%` : 'Scan Text (OCR)'}
+          </button>
+          <a
+            href={url}
+            download={filename}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#E2DFD7] bg-white px-3 py-1.5 text-xs font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+          >
+            <Download className="h-3.5 w-3.5" /> Download {badge}
+          </a>
+        </div>
+        {ocrText !== null && (
+          <div className="mt-3 w-full max-w-xl rounded-lg border border-[#E2DFD7] bg-white p-3 text-left text-xs shadow-xs">
+            <div className="mb-1.5 flex items-center justify-between">
+              <span className="font-semibold text-[#18181B]">Extracted Text (Offline OCR)</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => void navigator.clipboard?.writeText(ocrText)}
+                  className="rounded border border-[#E2DFD7] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
+                >
+                  Copy
+                </button>
+                <button
+                  onClick={() => setOcrText(null)}
+                  className="text-[#71717A] hover:text-[#18181B]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#18181B]">
+              {ocrText}
+            </pre>
+          </div>
+        )}
       </div>
     );
   }

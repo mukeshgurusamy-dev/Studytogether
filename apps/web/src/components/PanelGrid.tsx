@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
-import { Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronLeft, ChevronRight, ScanText, X } from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
 import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
 import ImageSurface from '../engine/ImageSurface';
+import { extractTextFromImageUrl } from '../engine/ocr-helper';
 import PdfSurface from '../engine/PdfSurface';
 import UniversalFileSurface from '../engine/UniversalFileSurface';
 import { useSmoothScrollSync } from '../hooks/useSmoothScrollSync';
@@ -157,6 +158,34 @@ export default function PanelGrid({
   const boardTheme = useRoomStore((s) => s.boardTheme);
   const boardTemplate = useRoomStore((s) => s.boardTemplate);
   const [pdfPageCounts, setPdfPageCounts] = useState<Record<string, number>>({});
+  const [ocrProgressMap, setOcrProgressMap] = useState<Record<string, number>>({});
+  const [ocrResults, setOcrResults] = useState<Record<string, string>>({});
+
+  const runPanelOcr = async (docId: string, r2Key: string) => {
+    if (ocrProgressMap[docId] !== undefined) return;
+    setOcrProgressMap((prev) => ({ ...prev, [docId]: 0 }));
+    try {
+      const url = `/api/rooms/${roomId}/media?key=${encodeURIComponent(r2Key)}`;
+      const text = await extractTextFromImageUrl(url, (pct) =>
+        setOcrProgressMap((prev) => ({ ...prev, [docId]: pct }))
+      );
+      setOcrResults((prev) => ({
+        ...prev,
+        [docId]: text || 'No readable text detected in this image.',
+      }));
+    } catch (err) {
+      setOcrResults((prev) => ({
+        ...prev,
+        [docId]: err instanceof Error ? `OCR failed: ${err.message}` : 'OCR failed.',
+      }));
+    } finally {
+      setOcrProgressMap((prev) => {
+        const next = { ...prev };
+        delete next[docId];
+        return next;
+      });
+    }
+  };
   const pageCountHandlersRef = useRef(new Map<string, (n: number) => void>());
   const getPageCountHandler = (docId: string) => {
     let fn = pageCountHandlersRef.current.get(docId);
@@ -215,6 +244,20 @@ export default function PanelGrid({
                   <span className="font-medium truncate">{doc.title}</span>
                 )}
 
+                {doc.kind === 'image' && doc.r2_key && (
+                  <button
+                    onClick={() => void runPanelOcr(doc.id, doc.r2_key!)}
+                    disabled={ocrProgressMap[doc.id] !== undefined}
+                    title="Extract copyable text from this image offline (OCR)"
+                    className="inline-flex items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#2563EB] hover:bg-[#EFF6FF] disabled:opacity-50"
+                  >
+                    <ScanText className="h-3 w-3" />
+                    {ocrProgressMap[doc.id] !== undefined
+                      ? `OCR ${ocrProgressMap[doc.id]}%`
+                      : 'Scan Text'}
+                  </button>
+                )}
+
                 {doc.kind === 'pdf' && (() => {
                   const totalPages = pdfPageCounts[doc.id] ?? Math.max(1, doc.page_count || 1);
                   return (
@@ -257,6 +300,37 @@ export default function PanelGrid({
                 {isFocused ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>
             </div>
+
+            {ocrResults[doc.id] && (
+              <div className="border-b border-[#E2DFD7] bg-[#EFF6FF]/60 px-3 py-2 text-xs">
+                <div className="mb-1 flex items-center justify-between">
+                  <span className="font-semibold text-[#18181B]">Scanned Text ({doc.title})</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={() => void navigator.clipboard?.writeText(ocrResults[doc.id])}
+                      className="rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
+                    >
+                      Copy
+                    </button>
+                    <button
+                      onClick={() =>
+                        setOcrResults((prev) => {
+                          const next = { ...prev };
+                          delete next[doc.id];
+                          return next;
+                        })
+                      }
+                      className="text-[#71717A] hover:text-[#18181B]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#18181B]">
+                  {ocrResults[doc.id]}
+                </pre>
+              </div>
+            )}
 
             {/* Panel Body */}
             <PanelBodyScrollContainer
