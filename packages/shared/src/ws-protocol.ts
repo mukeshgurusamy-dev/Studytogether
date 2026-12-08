@@ -124,6 +124,18 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('VOICE_QUEUE_SKIP'),
     participantId: z.string().min(1),
   }),
+  z.object({
+    type: z.literal('FLAG_QUESTION'),
+    questionId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('MUTE_QUESTION_AUTHOR'),
+    questionId: z.string().min(1),
+  }),
+  z.object({
+    type: z.literal('TOGGLE_AUTO_ADMIT'),
+    enabled: z.boolean(),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

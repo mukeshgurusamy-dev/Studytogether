@@ -66,7 +66,16 @@ export default function RoomPage() {
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
   const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
   const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
+  const [autoAdmit, setAutoAdmit] = useState(false);
+  const [flagCounts, setFlagCounts] = useState<Record<string, number>>({});
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
+  const supportsScreenShare =
+    typeof navigator !== 'undefined' &&
+    Boolean(navigator.mediaDevices && 'getDisplayMedia' in navigator.mediaDevices);
+  const isIosNonStandalone =
+    typeof window !== 'undefined' &&
+    /iphone|ipad|ipod/i.test(window.navigator.userAgent) &&
+    !window.matchMedia('(display-mode: standalone)').matches;
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
@@ -248,6 +257,16 @@ export default function RoomPage() {
           case 'SPEAKING_QUEUE_UPDATED':
             setSpeakingQueue(msg.queue);
             break;
+          case 'QUESTION_FLAGGED':
+            setFlagCounts((prev) => ({ ...prev, [msg.questionId]: msg.flagCount }));
+            break;
+          case 'AUTO_ADMIT_UPDATED':
+            setAutoAdmit(Boolean(msg.enabled));
+            break;
+          case 'BANNER_NOTICE':
+          case 'ERROR':
+            if (msg.message) s.setBannerNotice(msg.message);
+            break;
           case 'REMOVED_FROM_ROOM':
             closedByUser = true;
             s.setBannerNotice(`Removed from classroom: ${msg.reason}. Your download snapshot is ready.`);
@@ -272,6 +291,7 @@ export default function RoomPage() {
 
     connect();
     void getBookmarksForRoom(roomId).then(setBookmarks);
+    void navigator.storage?.persist?.().catch(() => {});
     return () => {
       closedByUser = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
@@ -729,7 +749,7 @@ export default function RoomPage() {
               {isRecording ? 'Recording' : 'Record'}
             </button>
           )}
-          {isCreator && (
+          {isCreator && supportsScreenShare && (
             <button
               onClick={isScreenShareActive ? stopScreenShare : startScreenShare}
               className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
@@ -990,13 +1010,47 @@ export default function RoomPage() {
                 <div className="flex-1 space-y-2.5 overflow-y-auto pr-1">
                   {filteredQuestions.map((q) => {
                     const qReplies = store.replies.filter((r) => r.question_id === q.id);
+                    const flags = flagCounts[q.id] ?? 0;
+                    if (flags >= 3) {
+                      return (
+                        <div key={q.id} className="rounded-lg border border-[#E2DFD7] bg-[#F1EFEA] p-2.5 text-xs text-[#52525B]">
+                          Post collapsed by peer flags ({flags}).{' '}
+                          <button
+                            onClick={() => setFlagCounts((p) => ({ ...p, [q.id]: 0 }))}
+                            className="underline text-[#18181B]"
+                          >
+                            Reveal
+                          </button>
+                        </div>
+                      );
+                    }
                     return (
                       <div key={q.id} className="rounded-lg border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-xs">
                         <div className="flex items-center justify-between">
                           <span className="font-semibold">
                             {q.is_anonymous ? 'Anonymous' : q.author_display}
                           </span>
-                          <span className="text-[#52525B]">Page {q.page}</span>
+                          <div className="flex items-center gap-2 text-[#52525B]">
+                            <span>Page {q.page}</span>
+                            <button
+                              onClick={() => sendWs({ type: 'FLAG_QUESTION', questionId: q.id })}
+                              title="Flag spam"
+                              className="text-[10px] hover:text-[#B91C1C]"
+                            >
+                              Flag
+                            </button>
+                            {isCreator && (
+                              <button
+                                onClick={() =>
+                                  sendWs({ type: 'MUTE_QUESTION_AUTHOR', questionId: q.id })
+                                }
+                                title="Mute this author without unmasking identity"
+                                className="text-[10px] text-[#B91C1C] hover:underline"
+                              >
+                                Mute
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <p className="mt-1.5 text-sm text-[#18181B]">{q.body}</p>
                         {q.attachment_r2_key && (
@@ -1160,13 +1214,34 @@ export default function RoomPage() {
               <div className="flex flex-1 flex-col p-3">
                 <div className="flex items-center justify-between text-xs text-[#52525B] mb-2">
                   <span>Private to you ({activeDoc.title})</span>
-                  <button
-                    onClick={handleSaveBookmark}
-                    className="inline-flex items-center gap-1 rounded border border-[#E2DFD7] px-2 py-0.5 font-medium text-[#18181B] hover:bg-[#F1EFEA]"
-                  >
-                    <Bookmark className="h-3 w-3" /> Bookmark page
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      onClick={() => {
+                        const blob = new Blob([myNoteText], { type: 'text/markdown' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `my-notes-${activeDoc.title}.md`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="rounded border border-[#E2DFD7] px-2 py-0.5 font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+                    >
+                      Export .md
+                    </button>
+                    <button
+                      onClick={handleSaveBookmark}
+                      className="inline-flex items-center gap-1 rounded border border-[#E2DFD7] px-2 py-0.5 font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+                    >
+                      <Bookmark className="h-3 w-3" /> Bookmark
+                    </button>
+                  </div>
                 </div>
+                {isIosNonStandalone && (
+                  <p className="mb-2 rounded bg-[#FFFBEB] px-2 py-1 text-[11px] text-[#B45309]">
+                    iOS Safari clears web notes after 7 inactive days—tap Export .md or install the app to keep forever.
+                  </p>
+                )}
                 <p className="mb-2 text-[11px] text-[#52525B]">{noteStatus}</p>
                 <textarea
                   value={myNoteText}
@@ -1200,6 +1275,18 @@ export default function RoomPage() {
 
             {drawerTab === 'participants' && (
               <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+                {isCreator && (
+                  <label className="flex items-center justify-between rounded-md border border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-2 font-medium">
+                    <span>Auto-admit anyone with password</span>
+                    <input
+                      type="checkbox"
+                      checked={autoAdmit}
+                      onChange={(e) =>
+                        sendWs({ type: 'TOGGLE_AUTO_ADMIT', enabled: e.target.checked })
+                      }
+                    />
+                  </label>
+                )}
                 <button
                   onClick={() => {
                     const inQueue = speakingQueue.some(

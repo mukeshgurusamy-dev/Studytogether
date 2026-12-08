@@ -16,6 +16,9 @@ export class RoomDO extends DurableObject<Env> {
   private sql: SqlStorage;
   private slowDownSet = new Set<string>();
   private speakingQueue: Array<{ participantId: string; displayName: string; skipped: boolean }> = [];
+  private questionCooldowns = new Map<string, number>();
+  private mutedSenders = new Set<string>();
+  private questionFlags = new Map<string, Set<string>>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -201,26 +204,38 @@ export class RoomDO extends DurableObject<Env> {
     }
 
     const defaultCanEdit = this.getMeta('defaultCanEdit') === '1';
+    const autoAdmit = this.getMeta('autoAdmit') === '1';
+    const initialStatus = autoAdmit ? 'admitted' : 'waiting';
     this.sql.exec(
       `INSERT INTO participants (id, display_name, role, status, can_edit, joined_at)
-       VALUES (?, ?, ?, 'waiting', ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?)`,
       params.participantId,
       params.displayName,
       defaultCanEdit ? 'editor' : 'viewer',
+      initialStatus,
       defaultCanEdit ? 1 : 0,
       Date.now()
     );
 
-    this.broadcastToRole('creator', {
-      type: 'PARTICIPANT_WAITING',
-      participant: {
-        id: params.participantId,
-        displayName: params.displayName,
-        status: 'waiting',
-      },
-    });
+    if (initialStatus === 'waiting') {
+      this.broadcastToRole('creator', {
+        type: 'PARTICIPANT_WAITING',
+        participant: {
+          id: params.participantId,
+          displayName: params.displayName,
+          status: 'waiting',
+        },
+      });
+    } else {
+      this.broadcastAdmitted({
+        type: 'PARTICIPANTS_UPDATED',
+        participants: this.sql
+          .exec('SELECT id, display_name, role, status, can_edit FROM participants ORDER BY joined_at ASC')
+          .toArray(),
+      });
+    }
 
-    return { ok: true as const, status: 'waiting', canEdit: defaultCanEdit };
+    return { ok: true as const, status: initialStatus, canEdit: defaultCanEdit };
   }
 
   async getParticipantStatus(participantId: string) {
@@ -686,9 +701,24 @@ export class RoomDO extends DurableObject<Env> {
         break;
       }
       case 'QUESTION_ADD': {
+        if (this.mutedSenders.has(sender.id)) {
+          ws.send(JSON.stringify({ type: 'ERROR', message: 'Posting temporarily muted by host.' }));
+          return;
+        }
+        const now = Date.now();
+        const lastPosted = this.questionCooldowns.get(sender.id) ?? 0;
+        if (now - lastPosted < 10_000 && sender.role !== 'creator') {
+          ws.send(
+            JSON.stringify({
+              type: 'ERROR',
+              message: 'Please wait 10 seconds between questions.',
+            })
+          );
+          return;
+        }
+        this.questionCooldowns.set(sender.id, now);
         const qId = crypto.randomUUID();
         const seq = this.getCurrentSeq();
-        const now = Date.now();
         const authorDisplay = msg.isAnonymous ? 'Anonymous' : attachment.displayName;
         this.sql.exec(
           `INSERT INTO questions (id, seq, author_id, author_display, is_anonymous, doc_id, doc_version, page, anchor_x, anchor_y, video_timestamp, body, attachment_r2_key, resolution_status, supporter_count, created_at)
@@ -877,6 +907,43 @@ export class RoomDO extends DurableObject<Env> {
           q.participantId === msg.participantId ? { ...q, skipped: true } : q
         );
         this.broadcastAdmitted({ type: 'SPEAKING_QUEUE_UPDATED', queue: this.speakingQueue });
+        break;
+      }
+      case 'FLAG_QUESTION': {
+        let set = this.questionFlags.get(msg.questionId);
+        if (!set) {
+          set = new Set();
+          this.questionFlags.set(msg.questionId, set);
+        }
+        set.add(sender.id);
+        this.broadcastAdmitted({
+          type: 'QUESTION_FLAGGED',
+          questionId: msg.questionId,
+          flagCount: set.size,
+        });
+        break;
+      }
+      case 'MUTE_QUESTION_AUTHOR': {
+        if (sender.role !== 'creator') return;
+        const row = this.sql
+          .exec<{ author_id: string }>('SELECT author_id FROM questions WHERE id = ?', msg.questionId)
+          .toArray();
+        if (row.length > 0 && row[0].author_id !== sender.id) {
+          // Mutes the anonymous author in DO memory without ever unmasking identity
+          this.mutedSenders.add(row[0].author_id);
+          ws.send(
+            JSON.stringify({
+              type: 'BANNER_NOTICE',
+              message: 'Anonymous author muted for this session (identity kept private).',
+            })
+          );
+        }
+        break;
+      }
+      case 'TOGGLE_AUTO_ADMIT': {
+        if (sender.role !== 'creator') return;
+        this.setMeta('autoAdmit', msg.enabled ? '1' : '0');
+        this.broadcastToRole('creator', { type: 'AUTO_ADMIT_UPDATED', enabled: msg.enabled });
         break;
       }
     }
