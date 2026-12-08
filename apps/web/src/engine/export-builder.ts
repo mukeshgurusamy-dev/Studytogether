@@ -310,8 +310,10 @@ function buildReadableIndexHtml(snapshot: ExportSnapshot): string {
 
 export async function buildFullZipPackage(
   roomId: string,
-  snapshot: ExportSnapshot
+  snapshot: ExportSnapshot,
+  options: { includeLargeMedia?: boolean } = {}
 ): Promise<Blob> {
+  const { includeLargeMedia = false } = options;
   const [{ downloadZip }, pdfBytes, privateNotes, bookmarks] = await Promise.all([
     import('client-zip'),
     buildAnnotatedNotesPdf(roomId, snapshot),
@@ -335,7 +337,7 @@ export async function buildFullZipPackage(
     }
   };
 
-  // 02-images, 03-videos, 05-shared-files-others
+  // 02-images, 03-videos (desktop only), 05-shared-files-others
   for (const doc of snapshot.documents) {
     if (!doc.r2_key) continue;
     if (doc.kind === 'image') {
@@ -346,7 +348,7 @@ export async function buildFullZipPackage(
           input: res,
         });
       }
-    } else if (doc.kind === 'video') {
+    } else if (doc.kind === 'video' && includeLargeMedia) {
       const res = await fetchMedia(doc.r2_key);
       if (res) {
         entries.push({
@@ -365,14 +367,16 @@ export async function buildFullZipPackage(
     }
   }
 
-  // 03-videos-and-screenshares: recorded screen-share chunks (with audio)
-  for (const chunk of snapshot.recordingChunks) {
-    const res = await fetchMedia(chunk.r2_key);
-    if (res) {
-      entries.push({
-        name: `03-videos-and-screenshares/screenshare-part-${String(chunk.chunk_index + 1).padStart(3, '0')}.webm`,
-        input: res,
-      });
+  // 03-videos-and-screenshares: only bundle into ZIP when explicitly requested on desktop
+  if (includeLargeMedia) {
+    for (const chunk of snapshot.recordingChunks) {
+      const res = await fetchMedia(chunk.r2_key);
+      if (res) {
+        entries.push({
+          name: `03-videos-and-screenshares/screenshare-part-${String(chunk.chunk_index + 1).padStart(3, '0')}.webm`,
+          input: res,
+        });
+      }
     }
   }
 

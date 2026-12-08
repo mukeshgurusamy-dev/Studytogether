@@ -44,12 +44,13 @@ export default function ExportPage() {
     }
   };
 
-  const handleDownloadZip = async () => {
+  const handleDownloadZip = async (includeLargeMedia = false) => {
     if (!snapshot) return;
-    setBusy('zip');
+    setBusy(includeLargeMedia ? 'full-zip' : 'zip');
     try {
-      const zipBlob = await buildFullZipPackage(roomId, snapshot);
-      triggerDownload(zipBlob, `${snapshot.roomTitle}-package.zip`);
+      const zipBlob = await buildFullZipPackage(roomId, snapshot, { includeLargeMedia });
+      const suffix = includeLargeMedia ? 'complete-with-video' : 'quick-study-pack';
+      triggerDownload(zipBlob, `${snapshot.roomTitle}-${suffix}.zip`);
     } finally {
       setBusy(null);
     }
@@ -75,49 +76,71 @@ export default function ExportPage() {
         {snapshot && (
           <div className="mt-6 space-y-4">
             <div className="rounded-lg bg-[#F1EFEA] p-3.5 text-xs text-[#52525B]">
-              Snapshot captured at sequence <strong>#{snapshot.snapshotSeq}</strong>. Download All
-              packages everything cleanly: readable <strong>00-START-HERE.html</strong>, annotated
-              PDFs &amp; whiteboard, {snapshot.documents.length} shared file(s)/images/videos,{' '}
+              Snapshot captured at sequence <strong>#{snapshot.snapshotSeq}</strong>. Includes
+              readable <strong>00-START-HERE.html</strong>, annotated PDFs &amp; whiteboard,{' '}
+              {snapshot.documents.length} shared file(s)/images/videos,{' '}
               {snapshot.recordingChunks.length} screen-share recording segment(s) with audio,{' '}
-              {snapshot.questions.length} Q&amp;A thread(s) with file attachments, and your private
-              My Notes. Retained for 7 days.
+              {snapshot.questions.length} Q&amp;A thread(s) with attachments, and your private My
+              Notes. <strong>Auto-expires after 72 hours</strong>—download now to keep forever.
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
+              <button
+                onClick={() => handleDownloadZip(false)}
+                disabled={busy !== null}
+                className="flex items-center justify-center gap-2 rounded-md bg-[#2563EB] py-3 text-sm font-semibold text-white hover:bg-[#1D4ED8]"
+              >
+                <Archive className="h-4 w-4" />
+                {busy === 'zip' ? 'Packaging...' : 'Quick Study Pack ZIP (Mobile-Safe)'}
+              </button>
+
               <button
                 onClick={handleDownloadPdf}
                 disabled={busy !== null}
                 className="flex items-center justify-center gap-2 rounded-md border border-[#E2DFD7] bg-white py-3 text-sm font-semibold hover:bg-[#F8F7F4]"
               >
                 <FileText className="h-4 w-4 text-[#2563EB]" />
-                {busy === 'pdf' ? 'Building PDF...' : 'Download Annotated PDF + Q&A'}
-              </button>
-
-              <button
-                onClick={handleDownloadZip}
-                disabled={busy !== null}
-                className="flex items-center justify-center gap-2 rounded-md bg-[#2563EB] py-3 text-sm font-semibold text-white hover:bg-[#1D4ED8]"
-              >
-                <Archive className="h-4 w-4" />
-                {busy === 'zip' ? 'Packaging ZIP...' : 'Download All (ZIP)'}
+                {busy === 'pdf' ? 'Building PDF...' : 'Annotated PDF + Q&A Only'}
               </button>
             </div>
 
-            {snapshot.recordingChunks.length > 0 && (
-              <div className="rounded-lg border border-[#E2DFD7] p-4">
-                <h2 className="text-sm font-semibold flex items-center gap-2">
-                  <Download className="h-4 w-4 text-[#2563EB]" />
-                  Session Recording ({snapshot.recordingChunks.length} segment(s))
-                </h2>
-                <div className="mt-2 flex flex-wrap gap-2">
+            {(snapshot.recordingChunks.length > 0 ||
+              snapshot.documents.some((d) => d.kind === 'video' && d.r2_key)) && (
+              <div className="rounded-lg border border-[#E2DFD7] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold flex items-center gap-2">
+                    <Download className="h-4 w-4 text-[#2563EB]" />
+                    Recordings &amp; Videos (Direct Stream — Safe on Phones)
+                  </h2>
+                  <button
+                    onClick={() => handleDownloadZip(true)}
+                    disabled={busy !== null}
+                    className="hidden sm:inline-flex text-xs font-medium text-[#2563EB] hover:underline"
+                  >
+                    {busy === 'full-zip' ? 'Bundling...' : 'Bundle all into Desktop ZIP'}
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {snapshot.documents
+                    .filter((d) => d.kind === 'video' && d.r2_key)
+                    .map((v) => (
+                      <a
+                        key={v.id}
+                        href={`/api/rooms/${roomId}/media?key=${encodeURIComponent(v.r2_key!)}&download=1`}
+                        download={v.title}
+                        className="rounded border border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
+                      >
+                        Video: {v.title}
+                      </a>
+                    ))}
                   {snapshot.recordingChunks.map((c) => (
                     <a
                       key={c.chunk_index}
-                      href={`/api/rooms/${roomId}/media?key=${encodeURIComponent(c.r2_key)}`}
-                      download={`recording-part-${c.chunk_index + 1}.webm`}
-                      className="rounded border border-[#E2DFD7] px-3 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
+                      href={`/api/rooms/${roomId}/media?key=${encodeURIComponent(c.r2_key)}&download=1`}
+                      download={`screenshare-part-${c.chunk_index + 1}.webm`}
+                      className="rounded border border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
                     >
-                      Part {c.chunk_index + 1}
+                      Screen Share Part {c.chunk_index + 1} (with audio)
                     </a>
                   ))}
                 </div>
