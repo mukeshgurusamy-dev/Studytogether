@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import RBush from 'rbush';
 import { ROOM_LIMITS } from '@studytogether/shared';
 import { useRoomStore, type RoomOperation } from '../store/useRoomStore';
@@ -66,6 +66,18 @@ export default function AnnotationCanvas({
   const operations = useRoomStore((s) => s.operations);
   const questions = useRoomStore((s) => s.questions);
   const activeTool = useRoomStore((s) => s.tool);
+  const [sizeVersion, setSizeVersion] = useState(0);
+
+  // Keep static & active canvases 1:1 pixel-exact whenever container resizes (e.g. image/PDF load)
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      setSizeVersion((v) => v + 1);
+    });
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, []);
 
   // Keep latest callbacks in refs so parent re-renders (e.g. remote cursor ticks)
   // never tear down the 120Hz rAF loop or wipe the active canvas.
@@ -211,7 +223,7 @@ export default function AnnotationCanvas({
     }
     rbushRef.current = tree;
     pageOpsMapRef.current = opMap;
-  }, [pageOps, docId, docVersion, page]);
+  }, [pageOps, docId, docVersion, page, sizeVersion]);
 
   // Active 120Hz pointer loop
   useEffect(() => {
@@ -219,17 +231,19 @@ export default function AnnotationCanvas({
     const container = containerRef.current;
     if (!active || !container) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const rect = container.getBoundingClientRect();
-    active.width = Math.max(1, Math.floor(rect.width * dpr));
-    active.height = Math.max(1, Math.floor(rect.height * dpr));
-
     const ctx = active.getContext('2d', { alpha: true });
     if (!ctx) return;
 
     let rafId = 0;
     const drawActiveFrame = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const r = container.getBoundingClientRect();
+      const targetW = Math.max(1, Math.floor(r.width * dpr));
+      const targetH = Math.max(1, Math.floor(r.height * dpr));
+      if (active.width !== targetW || active.height !== targetH) {
+        active.width = targetW;
+        active.height = targetH;
+      }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, r.width, r.height);
 
@@ -331,12 +345,19 @@ export default function AnnotationCanvas({
         ctx.save();
         ctx.strokeStyle = color;
         ctx.lineWidth = strokeSize;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
         if (tool === 'rect') {
           ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
         } else if (tool === 'arrow') {
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
+          const angle = Math.atan2(y2 - y1, x2 - x1);
+          const head = 10 + strokeSize;
+          ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+          ctx.moveTo(x2, y2);
+          ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
           ctx.stroke();
         }
         ctx.restore();
@@ -418,14 +439,26 @@ export default function AnnotationCanvas({
       } else if (tool === 'text') {
         const text = window.prompt('Enter label text:');
         if (text && text.trim()) {
-          const { color } = useRoomStore.getState();
-          onCommitOpRef.current({
-            opId: crypto.randomUUID(),
+          const { color, me } = useRoomStore.getState();
+          const opId = crypto.randomUUID();
+          const payload = { x: pt[0], y: pt[1], text: text.trim(), color, fontSize: 16 };
+          useRoomStore.getState().addOperation({
+            seq: -1,
+            opId,
+            authorId: me?.id ?? 'me',
             docId,
             docVersion,
             page,
             kind: 'text',
-            payload: { x: pt[0], y: pt[1], text: text.trim(), color, fontSize: 16 },
+            payload,
+          });
+          onCommitOpRef.current({
+            opId,
+            docId,
+            docVersion,
+            page,
+            kind: 'text',
+            payload,
           });
         }
       }
@@ -433,6 +466,15 @@ export default function AnnotationCanvas({
 
     const onPointerMove = (e: PointerEvent) => {
       const { tool } = useRoomStore.getState();
+      const r = container.getBoundingClientRect();
+      const inside =
+        e.clientX >= r.left &&
+        e.clientX <= r.right &&
+        e.clientY >= r.top &&
+        e.clientY <= r.bottom;
+      const isActiveInteraction = isDrawingRef.current || Boolean(draggingOpRef.current);
+      if (!inside && !isActiveInteraction) return;
+
       const now = performance.now();
       const pt = normalize(e.clientX, e.clientY, e.pressure);
 
@@ -511,13 +553,25 @@ export default function AnnotationCanvas({
         const end = shapeEndRef.current;
         shapeStartRef.current = null;
         shapeEndRef.current = null;
-        onCommitOpRef.current({
-          opId: crypto.randomUUID(),
+        const opId = crypto.randomUUID();
+        const payload = { shape: tool, x1: s.x, y1: s.y, x2: end.x, y2: end.y, color, size: strokeSize };
+        useRoomStore.getState().addOperation({
+          seq: -1,
+          opId,
+          authorId: useRoomStore.getState().me?.id ?? 'me',
           docId,
           docVersion,
           page,
           kind: 'shape',
-          payload: { shape: tool, x1: s.x, y1: s.y, x2: end.x, y2: end.y, color, size: strokeSize },
+          payload,
+        });
+        onCommitOpRef.current({
+          opId,
+          docId,
+          docVersion,
+          page,
+          kind: 'shape',
+          payload,
         });
         return;
       }
@@ -526,13 +580,26 @@ export default function AnnotationCanvas({
       currentPointsRef.current = [];
       if (pts.length === 0) return;
 
-      onCommitOpRef.current({
-        opId: crypto.randomUUID(),
+      const opId = crypto.randomUUID();
+      const kind = tool === 'highlighter' ? 'highlighter' : 'stroke';
+      const payload = { points: pts, color, size: strokeSize };
+      useRoomStore.getState().addOperation({
+        seq: -1,
+        opId,
+        authorId: useRoomStore.getState().me?.id ?? 'me',
         docId,
         docVersion,
         page,
-        kind: tool === 'highlighter' ? 'highlighter' : 'stroke',
-        payload: { points: pts, color, size: strokeSize },
+        kind,
+        payload,
+      });
+      onCommitOpRef.current({
+        opId,
+        docId,
+        docVersion,
+        page,
+        kind,
+        payload,
       });
     };
 

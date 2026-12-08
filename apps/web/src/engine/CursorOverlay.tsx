@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react';
-import { PerfectCursor } from 'perfect-cursors';
 
 export interface RemoteCursorState {
   participantId: string;
@@ -43,33 +42,46 @@ function SingleRemoteCursor({
   fading: boolean;
 }) {
   const elRef = useRef<HTMLDivElement>(null);
-  const pcRef = useRef<PerfectCursor | null>(null);
+  const targetRef = useRef({ x: cursor.x, y: cursor.y });
+  const currentRef = useRef({ x: cursor.x, y: cursor.y });
   const color = colorForParticipant(cursor.participantId);
+
+  // Update target ref without restarting the rAF loop
+  targetRef.current.x = cursor.x;
+  targetRef.current.y = cursor.y;
 
   useEffect(() => {
     const el = elRef.current;
     const parent = el?.parentElement;
     if (el && parent) {
-      el.style.transform = `translate3d(${cursor.x * parent.clientWidth}px, ${cursor.y * parent.clientHeight}px, 0)`;
+      el.style.transform = `translate3d(${currentRef.current.x * parent.clientWidth}px, ${currentRef.current.y * parent.clientHeight}px, 0)`;
     }
 
-    const pc = new PerfectCursor((point: number[]) => {
+    let rafId = 0;
+    let lastTs = performance.now();
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+
+      // Framerate-independent exponential smoothing (k = 20 -> snappy & silky on 60/120/144Hz)
+      const alpha = 1 - Math.exp(-20 * dt);
+      const curr = currentRef.current;
+      const tgt = targetRef.current;
+      curr.x += (tgt.x - curr.x) * alpha;
+      curr.y += (tgt.y - curr.y) * alpha;
+
       const node = elRef.current;
       const box = node?.parentElement;
       if (node && box) {
-        node.style.transform = `translate3d(${point[0] * box.clientWidth}px, ${point[1] * box.clientHeight}px, 0)`;
+        node.style.transform = `translate3d(${curr.x * box.clientWidth}px, ${curr.y * box.clientHeight}px, 0)`;
       }
-    });
-    pcRef.current = pc;
-    pc.addPoint([cursor.x, cursor.y]);
-    return () => pc.dispose();
-    // Mount once per participantId so PerfectCursor keeps smooth velocity
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+      rafId = requestAnimationFrame(tick);
+    };
 
-  useEffect(() => {
-    pcRef.current?.addPoint([cursor.x, cursor.y]);
-  }, [cursor.x, cursor.y]);
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
 
   const label = cursor.displayName?.trim() || 'Editor';
 
@@ -77,8 +89,8 @@ function SingleRemoteCursor({
     <div
       ref={elRef}
       style={{ left: 0, top: 0, willChange: 'transform' }}
-      className={`pointer-events-none absolute z-30 transition-opacity duration-300 ${
-        fading ? 'opacity-30' : 'opacity-100'
+      className={`pointer-events-none absolute z-30 transition-opacity duration-500 ${
+        fading ? 'opacity-25' : 'opacity-100'
       }`}
     >
       {cursor.isLaser ? (
@@ -127,7 +139,7 @@ export default function CursorOverlay({ cursors, docId, page }: CursorOverlayPro
   }, [cursors.length]);
 
   const visible = cursors.filter(
-    (c) => c.docId === docId && c.page === page && now - c.updatedAt < 6500
+    (c) => c.docId === docId && c.page === page && now - c.updatedAt < 10000
   );
 
   if (visible.length === 0) return null;
@@ -138,7 +150,7 @@ export default function CursorOverlay({ cursors, docId, page }: CursorOverlayPro
         <SingleRemoteCursor
           key={c.participantId}
           cursor={c}
-          fading={now - c.updatedAt > 4800}
+          fading={now - c.updatedAt > 7500}
         />
       ))}
     </div>

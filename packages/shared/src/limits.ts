@@ -14,7 +14,7 @@ export const ROOM_LIMITS = {
   MAX_GLOBAL_R2_BYTES: 9 * 1024 * 1024 * 1024, // 9.0 GB hard cap under 10 GB R2 free tier
   RETENTION_DAYS: 3, // 72-hour auto-expiry to protect ₹0 budget
   PASSCODE_LENGTH: 6,
-  CURSOR_THROTTLE_MS: 150, // ~6.6 Hz (interpolated locally via perfect-cursors; cuts DO burn by >90%)
+  CURSOR_THROTTLE_MS: 50, // 20 Hz with client-side exponential rAF smoothing for silky 60-120fps cursors
 } as const;
 
 export const PASSCODE_CHARSET = {
