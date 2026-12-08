@@ -33,6 +33,44 @@ function getJwtSecret(env: Env): string {
   return env.JWT_SECRET ?? 'dev-only-change-in-production-studytogether';
 }
 
+async function verifyRoomParticipant(
+  token: string | undefined,
+  roomId: string,
+  env: Env
+): Promise<{ ok: true; participant: ParticipantJwtPayload } | { ok: false; res: Response }> {
+  if (!token) {
+    return {
+      ok: false,
+      res: new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    };
+  }
+  let participant: ParticipantJwtPayload;
+  try {
+    participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(env));
+  } catch {
+    return {
+      ok: false,
+      res: new Response(JSON.stringify({ error: 'Unauthorized' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    };
+  }
+  if (participant.roomId !== roomId) {
+    return {
+      ok: false,
+      res: new Response(JSON.stringify({ error: 'Forbidden' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    };
+  }
+  return { ok: true, participant };
+}
+
 app.use(
   '/api/*',
   cors({
@@ -271,13 +309,36 @@ const routes = app
   // --- Direct R2 Media Upload & Download (Authorized) ---
   .put('/api/rooms/:roomId/media', async (c) => {
     const roomId = c.req.param('roomId');
-    const token = getCookie(c, `st_room_${roomId}`);
-    if (!token) return c.json({ error: 'Unauthorized' }, 401);
+    const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+    if (!auth.ok) return auth.res;
+    const participant = auth.participant;
 
-    const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
-    if (participant.roomId !== roomId) return c.json({ error: 'Forbidden' }, 403);
+    const kind = c.req.query('kind') ?? 'pdf';
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const statusRow = await stub.getParticipantStatus(participant.sub);
+    if (!statusRow || statusRow.status !== 'admitted') {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+    if (kind !== 'attachment' && !statusRow.can_edit) {
+      return c.json({ error: 'Editing permission required' }, 403);
+    }
 
     const contentLength = Number(c.req.header('Content-Length') ?? '0');
+    const maxFileBytes =
+      kind === 'pdf'
+        ? ROOM_LIMITS.MAX_PDF_BYTES
+        : kind === 'image'
+        ? ROOM_LIMITS.MAX_IMAGE_BYTES
+        : kind === 'video' || kind === 'recording_chunk'
+        ? ROOM_LIMITS.MAX_VIDEO_BYTES
+        : ROOM_LIMITS.MAX_OTHER_BYTES;
+    if (Number.isFinite(contentLength) && contentLength > maxFileBytes) {
+      return c.json(
+        { error: `File exceeds ${Math.round(maxFileBytes / (1024 * 1024))} MB limit.` },
+        413
+      );
+    }
+
     try {
       const quotaRow = await c.env.DB.prepare(
         "SELECT total_bytes FROM storage_quota WHERE id = 'global'"
@@ -293,7 +354,6 @@ const routes = app
       // Table may not be migrated yet in isolated test envs
     }
 
-    const kind = c.req.query('kind') ?? 'pdf';
     const filename = c.req.query('filename') ?? 'file';
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_');
     const r2Key = `rooms/${roomId}/${kind}/${crypto.randomUUID()}-${safeName}`;
@@ -321,14 +381,12 @@ const routes = app
     zValidator('json', RegisterDocumentSchema),
     async (c) => {
       const roomId = c.req.param('roomId');
-      const token = getCookie(c, `st_room_${roomId}`);
-      if (!token) return c.json({ error: 'Unauthorized' }, 401);
-
-      const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+      const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+      if (!auth.ok) return auth.res;
       const body = c.req.valid('json');
       const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
       const res = await stub.registerDocument({
-        participantId: participant.sub,
+        participantId: auth.participant.sub,
         ...body,
       });
       if (!res.ok) return c.json({ error: res.error }, 403);
@@ -338,10 +396,8 @@ const routes = app
 
   .post('/api/rooms/:roomId/recording-chunks', async (c) => {
     const roomId = c.req.param('roomId');
-    const token = getCookie(c, `st_room_${roomId}`);
-    if (!token) return c.json({ error: 'Unauthorized' }, 401);
-
-    const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+    if (!auth.ok) return auth.res;
     const body = (await c.req.json()) as {
       chunkIndex: number;
       r2Key: string;
@@ -349,7 +405,7 @@ const routes = app
     };
     const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
     const res = await stub.registerRecordingChunk({
-      participantId: participant.sub,
+      participantId: auth.participant.sub,
       chunkIndex: body.chunkIndex,
       r2Key: body.r2Key,
       durationMs: body.durationMs,
@@ -360,21 +416,11 @@ const routes = app
 
   .get('/api/rooms/:roomId/media', async (c) => {
     const roomId = c.req.param('roomId');
-    const token = getCookie(c, `st_room_${roomId}`);
-    if (!token) return c.json({ error: 'Unauthorized' }, 401);
-
-    let participant: ParticipantJwtPayload;
-    try {
-      participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
-    } catch {
-      return c.json({ error: 'Unauthorized' }, 401);
-    }
-    if (participant.roomId !== roomId) {
-      return c.json({ error: 'Forbidden' }, 403);
-    }
+    const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+    if (!auth.ok) return auth.res;
 
     const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
-    const statusRow = await stub.getParticipantStatus(participant.sub);
+    const statusRow = await stub.getParticipantStatus(auth.participant.sub);
     if (
       !statusRow ||
       (statusRow.status !== 'admitted' &&
@@ -412,12 +458,10 @@ const routes = app
 
   .get('/api/rooms/:roomId/export', async (c) => {
     const roomId = c.req.param('roomId');
-    const token = getCookie(c, `st_room_${roomId}`);
-    if (!token) return c.json({ error: 'Unauthorized' }, 401);
-
-    const participant = await verifyJwt<ParticipantJwtPayload>(token, getJwtSecret(c.env));
+    const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+    if (!auth.ok) return auth.res;
     const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
-    const snapshot = await stub.getExportSnapshot(participant.sub);
+    const snapshot = await stub.getExportSnapshot(auth.participant.sub);
     if (!snapshot) return c.json({ error: 'Export unavailable' }, 403);
     return c.json(snapshot);
   })
