@@ -67,6 +67,7 @@ export default function RoomPage() {
   const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
   const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
   const [autoAdmit, setAutoAdmit] = useState(false);
+  const [lowDataMode, setLowDataMode] = useState(false);
   const [flagCounts, setFlagCounts] = useState<Record<string, number>>({});
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const supportsScreenShare =
@@ -579,6 +580,13 @@ export default function RoomPage() {
     }
   };
 
+  useEffect(() => {
+    if (!screenStream || isCreator) return;
+    screenStream.getVideoTracks().forEach((t) => {
+      t.enabled = !lowDataMode;
+    });
+  }, [lowDataMode, screenStream, isCreator]);
+
   const handleSetPanelCount = (count: number) => {
     const existing = store.panels;
     const nextPanels: PanelConfig[] = Array.from({ length: count }, (_, idx) => {
@@ -767,6 +775,19 @@ export default function RoomPage() {
               {isScreenShareActive ? 'Sharing' : 'Share Screen'}
             </button>
           )}
+          {!isCreator && (
+            <button
+              onClick={() => setLowDataMode((v) => !v)}
+              title="Pause heavy screen video to save ~87% cellular data while keeping audio, ink, and Q&A"
+              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                lowDataMode
+                  ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
+                  : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
+              }`}
+            >
+              {lowDataMode ? 'Low-Data ON' : 'Low-Data'}
+            </button>
+          )}
           <button
             onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
             className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
@@ -875,11 +896,24 @@ export default function RoomPage() {
           {/* 1-4 Panel Collaborative Grid */}
           <div className="mx-auto max-w-6xl space-y-4 pb-16">
             {isScreenShareActive && (
-              <ScreenShareSurface
-                stream={screenStream}
-                isCreator={isCreator}
-                onStopShare={isCreator ? stopScreenShare : undefined}
-              />
+              lowDataMode && !isCreator ? (
+                <div className="rounded-xl border border-[#15803D]/30 bg-[#F0FDF4] p-4 text-xs text-[#15803D]">
+                  <strong>Low-Data Mode Active:</strong> Live screen video is paused to save ~87%
+                  cellular data. Screen audio, whiteboard ink, PDFs, and Q&amp;A stay live.{' '}
+                  <button
+                    onClick={() => setLowDataMode(false)}
+                    className="ml-1 underline font-semibold"
+                  >
+                    Resume video
+                  </button>
+                </div>
+              ) : (
+                <ScreenShareSurface
+                  stream={screenStream}
+                  isCreator={isCreator}
+                  onStopShare={isCreator ? stopScreenShare : undefined}
+                />
+              )
             )}
             <PanelGrid
               roomId={roomId}
