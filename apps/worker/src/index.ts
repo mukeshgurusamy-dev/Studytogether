@@ -39,7 +39,19 @@ const ALLOWED_UPLOAD_KINDS = new Set([
 ]);
 
 function getJwtSecret(env: Env): string {
-  return env.JWT_SECRET ?? 'dev-only-change-in-production-studytogether';
+  if (env.JWT_SECRET) return env.JWT_SECRET;
+  if (
+    env.APP_ORIGIN &&
+    !env.APP_ORIGIN.includes('localhost') &&
+    !env.APP_ORIGIN.includes('127.0.0.1')
+  ) {
+    throw new Error('JWT_SECRET must be configured in non-local environments.');
+  }
+  return 'dev-only-change-in-production-studytogether';
+}
+
+function isHttps(url: string): boolean {
+  return url.startsWith('https://');
 }
 
 async function verifyRoomParticipant(
@@ -141,6 +153,7 @@ const routes = app
     setCookie(c, 'st_creator', token, {
       httpOnly: true,
       sameSite: 'Lax',
+      secure: isHttps(c.req.url),
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });
@@ -172,6 +185,7 @@ const routes = app
     setCookie(c, 'st_creator', token, {
       httpOnly: true,
       sameSite: 'Lax',
+      secure: isHttps(c.req.url),
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });
@@ -248,6 +262,7 @@ const routes = app
     setCookie(c, `st_room_${roomId}`, participantToken, {
       httpOnly: true,
       sameSite: 'Lax',
+      secure: isHttps(c.req.url),
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });
@@ -308,6 +323,7 @@ const routes = app
     setCookie(c, `st_room_${roomId}`, token, {
       httpOnly: true,
       sameSite: 'Lax',
+      secure: isHttps(c.req.url),
       path: '/',
       maxAge: 60 * 60 * 24 * 7,
     });
