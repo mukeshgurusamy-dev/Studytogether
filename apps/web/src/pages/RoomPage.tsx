@@ -15,7 +15,9 @@ import {
   LogOut,
   MessageSquare,
   Monitor,
+  MoreHorizontal,
   PenTool,
+  Plus,
   Radio,
   Sparkles,
   Square,
@@ -74,6 +76,8 @@ export default function RoomPage() {
   const [showCaptions, setShowCaptions] = useState(true);
   const speechRef = useRef<any>(null);
   const [flagCounts, setFlagCounts] = useState<Record<string, number>>({});
+  const [showAddMenu, setShowAddMenu] = useState(false);
+  const [showHostMenu, setShowHostMenu] = useState(false);
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const supportsScreenShare =
     typeof navigator !== 'undefined' &&
@@ -684,208 +688,325 @@ export default function RoomPage() {
   });
 
   return (
-    <div className="flex h-screen flex-col bg-[#F8F7F4] text-[#18181B]">
-      {/* Slim Top Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#E2DFD7] bg-white px-3 sm:px-4">
-        <div className="flex items-center gap-3">
-          <span className="font-display text-sm font-bold">StudyTogether</span>
-          <span
-            className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-              store.connectionState === 'saved'
-                ? 'bg-[#F0FDF4] text-[#15803D]'
-                : 'bg-[#FFFBEB] text-[#B45309]'
-            }`}
-          >
-            {store.connectionState === 'saved' ? 'Saved' : 'Reconnecting...'}
-          </span>
-          {waitingParticipants.length > 0 && isCreator && (
-            <button
-              onClick={() => setDrawerTab('participants')}
-              className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-semibold text-[#2563EB]"
-            >
-              {waitingParticipants.length} waiting
-            </button>
-          )}
-          {isCreator && confusionHeatmap[`${activeDoc.id}:${store.activePage}`] >= 2 && (
-            <span className="rounded-full bg-[#FEF2F2] px-2.5 py-0.5 text-xs font-medium text-[#B91C1C]">
-              p.{store.activePage} · {confusionHeatmap[`${activeDoc.id}:${store.activePage}`]} bookmarks
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F8F7F4] text-[#18181B]">
+      {/* Responsive 2-Tier Studio Header (320px Small Mobile -> 4K/TV) */}
+      <header className="shrink-0 border-b border-[#E2DFD7] bg-white">
+        {/* Row 1: Brand, Live Status & Controls */}
+        <div className="flex min-h-12 items-center justify-between gap-2 px-2.5 sm:px-4 3xl:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#18181B] text-[11px] font-bold text-[#F8F7F4] md:hidden">
+              ST
             </span>
-          )}
-          {slowDownCount > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#FFFBEB] px-2.5 py-0.5 text-xs font-medium text-[#B45309]">
-              {slowDownCount} {slowDownCount === 1 ? 'person needs' : 'people need'} more time
-              {isCreator && (
-                <button
-                  onClick={() => sendWs({ type: 'SLOW_DOWN_CLEAR' })}
-                  className="underline"
-                >
-                  Ack
-                </button>
-              )}
+            <span className="font-display hidden text-sm font-bold tracking-tight md:inline 4xl:text-base">
+              StudyTogether
             </span>
-          )}
-        </div>
-
-        {/* Unified Numbered Class Materials Strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto max-w-[45vw] sm:max-w-md py-1">
-          {store.documents.map((doc, idx) => {
-            const isLive = activeDoc.id === doc.id;
-            return (
-              <button
-                key={doc.id}
-                onClick={() => {
-                  store.setActiveView(doc.id, 1);
-                  handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
-                  if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
-                }}
-                title={doc.title}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium ${
-                  isLive
-                    ? 'bg-[#18181B] text-white'
-                    : 'bg-[#F1EFEA] text-[#52525B] hover:text-[#18181B]'
-                }`}
-              >
-                <span className="truncate max-w-[110px]">
-                  {idx + 1}. {doc.kind === 'whiteboard' ? 'Whiteboard' : doc.title}
-                </span>
-                {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
-              </button>
-            );
-          })}
-          {canEdit && (
-            <>
-              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                <Upload className="mr-1 inline h-3 w-3" /> PDF
-                <input
-                  type="file"
-                  accept="application/pdf"
-                  className="hidden"
-                  onChange={(e) => handleUploadMaterial(e, 'pdf')}
-                />
-              </label>
-              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                <ImageIcon className="mr-1 inline h-3 w-3" /> Image
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => handleUploadMaterial(e, 'image')}
-                />
-              </label>
-              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                <VideoIcon className="mr-1 inline h-3 w-3" /> Video
-                <input
-                  type="file"
-                  accept="video/*"
-                  className="hidden"
-                  onChange={(e) => handleUploadMaterial(e, 'video')}
-                />
-              </label>
-              <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                <Upload className="mr-1 inline h-3 w-3" /> Others
-                <input
-                  type="file"
-                  className="hidden"
-                  onChange={(e) => handleUploadMaterial(e, 'other')}
-                />
-              </label>
-            </>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {isCreator && (
-            <div className="hidden sm:flex items-center gap-1 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] px-1.5 py-0.5 text-xs">
-              <LayoutGrid className="h-3.5 w-3.5 text-[#52525B]" />
-              {[1, 2, 3, 4].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => handleSetPanelCount(n)}
-                  className={`rounded px-1.5 py-0.5 font-medium ${
-                    store.panelCount === n ? 'bg-[#18181B] text-white' : 'text-[#52525B]'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          )}
-          {isCreator && (
-            <button
-              onClick={togglePresenterCaptions}
-              title="Stream free browser live captions to all students"
-              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                captionsEnabled
-                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
-                  : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
-              }`}
-            >
-              {captionsEnabled ? 'CC ON' : 'CC'}
-            </button>
-          )}
-          {isCreator && (
-            <button
-              onClick={toggleRecording}
-              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                isRecording
-                  ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
-                  : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+            <span
+              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                store.connectionState === 'saved'
+                  ? 'bg-[#F0FDF4] text-[#15803D]'
+                  : 'bg-[#FFFBEB] text-[#B45309]'
               }`}
             >
               <span
-                className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
-                  isRecording ? 'bg-[#B91C1C]' : 'bg-zinc-400'
+                className={`h-1.5 w-1.5 rounded-full ${
+                  store.connectionState === 'saved' ? 'bg-[#15803D]' : 'bg-[#B45309]'
                 }`}
               />
-              {isRecording ? 'Recording' : 'Record'}
-            </button>
-          )}
-          {isCreator && supportsScreenShare && (
+              <span className="hidden sm:inline">
+                {store.connectionState === 'saved' ? 'Saved' : 'Reconnecting'}
+              </span>
+            </span>
+
+            {waitingParticipants.length > 0 && isCreator && (
+              <button
+                onClick={() => setDrawerTab('participants')}
+                className="shrink-0 rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#2563EB]"
+              >
+                {waitingParticipants.length} waiting
+              </button>
+            )}
+            {isCreator && confusionHeatmap[`${activeDoc.id}:${store.activePage}`] >= 2 && (
+              <span className="hidden shrink-0 rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-medium text-[#B91C1C] lg:inline">
+                p.{store.activePage} · {confusionHeatmap[`${activeDoc.id}:${store.activePage}`]} bookmarks
+              </span>
+            )}
+            {slowDownCount > 0 && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#B45309]">
+                <span>{slowDownCount} slow</span>
+                {isCreator && (
+                  <button onClick={() => sendWs({ type: 'SLOW_DOWN_CLEAR' })} className="underline">
+                    Ack
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+
+          {/* Right Controls: Compact Popover on <1024px, Full Studio Bar on >=1024px */}
+          <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {/* Desktop Host Controls (>=1024px) */}
+            {isCreator && (
+              <div className="hidden xl:flex items-center gap-1.5">
+                <div className="flex items-center gap-0.5 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] px-1.5 py-0.5 text-xs">
+                  <LayoutGrid className="mr-1 h-3.5 w-3.5 text-[#52525B]" />
+                  {[1, 2, 3, 4].map((n) => (
+                    <button
+                      key={n}
+                      onClick={() => handleSetPanelCount(n)}
+                      className={`rounded px-1.5 py-0.5 font-medium ${
+                        store.panelCount === n ? 'bg-[#18181B] text-white' : 'text-[#52525B]'
+                      }`}
+                    >
+                      {n}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  onClick={togglePresenterCaptions}
+                  title="Stream free browser live captions to all students"
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                    captionsEnabled
+                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                      : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+                  }`}
+                >
+                  {captionsEnabled ? 'CC ON' : 'CC'}
+                </button>
+                <button
+                  onClick={toggleRecording}
+                  className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                    isRecording
+                      ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
+                      : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+                  }`}
+                >
+                  <span
+                    className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
+                      isRecording ? 'bg-[#B91C1C]' : 'bg-zinc-400'
+                    }`}
+                  />
+                  {isRecording ? 'Recording' : 'Record'}
+                </button>
+                {supportsScreenShare && (
+                  <button
+                    onClick={isScreenShareActive ? stopScreenShare : startScreenShare}
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                      isScreenShareActive
+                        ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
+                        : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <Monitor className="mr-1 inline h-3.5 w-3.5" />
+                    {isScreenShareActive ? 'Sharing' : 'Share'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Mobile/Tablet Host Tools Dropdown (<1024px) */}
+            {isCreator && (
+              <div className="relative xl:hidden">
+                <button
+                  onClick={() => {
+                    setShowHostMenu((v) => !v);
+                    setShowAddMenu(false);
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] bg-white px-2.5 text-xs font-medium hover:bg-[#F1EFEA]"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                  <span className="hidden sm:inline">Host</span>
+                </button>
+                {showHostMenu && (
+                  <div className="absolute right-0 top-10 z-40 w-52 space-y-1.5 rounded-xl border border-[#E2DFD7] bg-white p-2.5 text-xs shadow-lg">
+                    <div className="hidden md:flex items-center justify-between pb-1 border-b border-[#E2DFD7]">
+                      <span className="text-[#52525B]">Grid panels</span>
+                      <div className="flex gap-1">
+                        {[1, 2, 3, 4].map((n) => (
+                          <button
+                            key={n}
+                            onClick={() => {
+                              handleSetPanelCount(n);
+                              setShowHostMenu(false);
+                            }}
+                            className={`rounded px-2 py-0.5 font-medium ${
+                              store.panelCount === n ? 'bg-[#18181B] text-white' : 'bg-[#F1EFEA]'
+                            }`}
+                          >
+                            {n}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => {
+                        togglePresenterCaptions();
+                        setShowHostMenu(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 hover:bg-[#F1EFEA]"
+                    >
+                      <span>Live Captions (CC)</span>
+                      <span className="font-semibold text-[#2563EB]">{captionsEnabled ? 'ON' : 'OFF'}</span>
+                    </button>
+                    <button
+                      onClick={() => {
+                        toggleRecording();
+                        setShowHostMenu(false);
+                      }}
+                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 hover:bg-[#F1EFEA]"
+                    >
+                      <span>Record Session</span>
+                      <span className="font-semibold text-[#B91C1C]">{isRecording ? 'STOP' : 'START'}</span>
+                    </button>
+                    {supportsScreenShare && (
+                      <button
+                        onClick={() => {
+                          if (isScreenShareActive) stopScreenShare();
+                          else void startScreenShare();
+                          setShowHostMenu(false);
+                        }}
+                        className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 hover:bg-[#F1EFEA]"
+                      >
+                        <span>Share Screen</span>
+                        <span>{isScreenShareActive ? 'Stop' : 'Start'}</span>
+                      </button>
+                    )}
+                    <button
+                      onClick={() => sendWs({ type: 'END_ROOM' })}
+                      className="w-full rounded-md bg-[#FEF2F2] px-2.5 py-1.5 text-left font-semibold text-[#B91C1C]"
+                    >
+                      End classroom for all
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!isCreator && (
+              <button
+                onClick={() => setLowDataMode((v) => !v)}
+                title="Pause heavy screen video to save ~87% cellular data"
+                className={`h-8 rounded-md border px-2 text-xs font-medium ${
+                  lowDataMode
+                    ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
+                    : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                }`}
+              >
+                {lowDataMode ? 'Low-Data ON' : 'Low-Data'}
+              </button>
+            )}
+
             <button
-              onClick={isScreenShareActive ? stopScreenShare : startScreenShare}
-              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                isScreenShareActive
-                  ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
-                  : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
-              }`}
+              onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] px-2 text-xs font-medium hover:bg-[#F1EFEA]"
+              title="Participants"
             >
-              <Monitor className="mr-1 inline h-3.5 w-3.5" />
-              {isScreenShareActive ? 'Sharing' : 'Share Screen'}
+              <Users className="h-3.5 w-3.5" />
+              <span>{admittedParticipants.length}</span>
             </button>
-          )}
-          {!isCreator && (
+
             <button
-              onClick={() => setLowDataMode((v) => !v)}
-              title="Pause heavy screen video to save ~87% cellular data while keeping audio, ink, and Q&A"
-              className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                lowDataMode
-                  ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
-                  : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
-              }`}
+              onClick={() => sendWs({ type: 'LEAVE_EARLY' })}
+              className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] px-2 sm:px-2.5 text-xs font-medium hover:bg-[#F1EFEA]"
+              title="Leave & Download"
             >
-              {lowDataMode ? 'Low-Data ON' : 'Low-Data'}
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Leave</span>
             </button>
-          )}
-          <button
-            onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
-            className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
-          >
-            <Users className="mr-1 inline h-3.5 w-3.5" />
-            {admittedParticipants.length}
-          </button>
-          <button
-            onClick={() => sendWs({ type: 'LEAVE_EARLY' })}
-            className="rounded-md border border-[#E2DFD7] px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]"
-          >
-            <LogOut className="mr-1 inline h-3.5 w-3.5" /> Leave &amp; Download
-          </button>
-          {isCreator && (
-            <button
-              onClick={() => sendWs({ type: 'END_ROOM' })}
-              className="rounded-md bg-[#B91C1C] px-2.5 py-1 text-xs font-medium text-white hover:bg-red-800"
-            >
-              End class
-            </button>
+
+            {isCreator && (
+              <button
+                onClick={() => sendWs({ type: 'END_ROOM' })}
+                className="hidden xl:inline-flex h-8 items-center rounded-md bg-[#B91C1C] px-2.5 text-xs font-medium text-white hover:bg-red-800"
+              >
+                End class
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Row 2: Dedicated Full-Width Numbered Class Materials Strip + Add Material */}
+        <div className="flex items-center justify-between gap-2 border-t border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-1.5 sm:px-4 3xl:px-6">
+          <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            {store.documents.map((doc, idx) => {
+              const isLive = activeDoc.id === doc.id;
+              return (
+                <button
+                  key={doc.id}
+                  onClick={() => {
+                    store.setActiveView(doc.id, 1);
+                    handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
+                    if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
+                  }}
+                  title={doc.title}
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                    isLive
+                      ? 'bg-[#18181B] text-white'
+                      : 'border border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
+                  }`}
+                >
+                  <span className="max-w-[120px] truncate sm:max-w-[180px]">
+                    {idx + 1}. {doc.kind === 'whiteboard' ? 'Whiteboard' : doc.title}
+                  </span>
+                  {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                </button>
+              );
+            })}
+          </div>
+
+          {canEdit && (
+            <div className="relative shrink-0">
+              {/* Inline upload chips on >=1280px (Desktop / 4K), compact "+ Add" menu on <1280px */}
+              <div className="hidden 2xl:flex items-center gap-1.5">
+                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                  <Upload className="mr-1 inline h-3 w-3" /> PDF
+                  <input type="file" accept="application/pdf" className="hidden" onChange={(e) => handleUploadMaterial(e, 'pdf')} />
+                </label>
+                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                  <ImageIcon className="mr-1 inline h-3 w-3" /> Image
+                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadMaterial(e, 'image')} />
+                </label>
+                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                  <VideoIcon className="mr-1 inline h-3 w-3" /> Video
+                  <input type="file" accept="video/*" className="hidden" onChange={(e) => handleUploadMaterial(e, 'video')} />
+                </label>
+                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
+                  <Upload className="mr-1 inline h-3 w-3" /> Others
+                  <input type="file" className="hidden" onChange={(e) => handleUploadMaterial(e, 'other')} />
+                </label>
+              </div>
+
+              <div className="2xl:hidden">
+                <button
+                  onClick={() => {
+                    setShowAddMenu((v) => !v);
+                    setShowHostMenu(false);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-[#2563EB] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add
+                </button>
+                {showAddMenu && (
+                  <div className="absolute right-0 top-9 z-40 w-44 space-y-1 rounded-xl border border-[#E2DFD7] bg-white p-1.5 text-xs shadow-lg">
+                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                      <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Upload PDF
+                      <input type="file" accept="application/pdf" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'pdf'); }} />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                      <ImageIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Image
+                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'image'); }} />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                      <VideoIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Video
+                      <input type="file" accept="video/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'video'); }} />
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                      <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Any Other File
+                      <input type="file" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'other'); }} />
+                    </label>
+                  </div>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </header>
