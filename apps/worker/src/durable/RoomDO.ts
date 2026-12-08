@@ -734,6 +734,39 @@ export class RoomDO extends DurableObject<Env> {
         this.broadcastAdmitted({ type: 'LAYOUT_UPDATED', layout });
         break;
       }
+      case 'DELETE_DOCUMENT': {
+        if (!sender.can_edit) return;
+        if (msg.docId === 'wb-default') return;
+        const res = this.sql.exec(
+          "UPDATE documents SET is_active = 0 WHERE id = ? AND kind != 'whiteboard'",
+          msg.docId
+        );
+        if (res.rowsWritten > 0) {
+          const layoutRaw = this.getMeta('layout');
+          if (layoutRaw) {
+            try {
+              const layout = JSON.parse(layoutRaw);
+              if (Array.isArray(layout?.panels)) {
+                let changed = false;
+                layout.panels = layout.panels.map((p: any) => {
+                  if (p.docId === msg.docId) {
+                    changed = true;
+                    return { ...p, docId: 'wb-default', page: 1 };
+                  }
+                  return p;
+                });
+                if (changed) {
+                  this.setMeta('layout', JSON.stringify(layout));
+                }
+              }
+            } catch {
+              // ignore malformed layout
+            }
+          }
+          this.broadcastAdmitted({ type: 'DOCUMENT_DELETED', docId: msg.docId });
+        }
+        break;
+      }
       case 'PRESENTER_NAVIGATE': {
         if (sender.role !== 'creator') return;
         const presenter = { docId: msg.docId, page: msg.page };

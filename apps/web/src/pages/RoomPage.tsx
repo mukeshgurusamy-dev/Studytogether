@@ -217,6 +217,10 @@ export default function RoomPage() {
             }
             break;
           }
+          case 'DOCUMENT_DELETED': {
+            s.removeDocument(msg.docId);
+            break;
+          }
           case 'PRESENTER_NAVIGATED':
             if (s.followPresenter) {
               s.setActiveView(msg.presenter.docId, msg.presenter.page);
@@ -937,25 +941,47 @@ export default function RoomPage() {
             {store.documents.map((doc, idx) => {
               const isLive = activeDoc.id === doc.id;
               return (
-                <button
+                <div
                   key={doc.id}
-                  onClick={() => {
-                    store.setActiveView(doc.id, 1);
-                    handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
-                    if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
-                  }}
-                  title={doc.title}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  className={`inline-flex shrink-0 items-center rounded-md text-xs font-medium transition ${
                     isLive
                       ? 'bg-[#18181B] text-white'
                       : 'border border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
                   }`}
                 >
-                  <span className="max-w-[120px] truncate sm:max-w-[180px]">
-                    {idx + 1}. {doc.kind === 'whiteboard' ? 'Whiteboard' : doc.title}
-                  </span>
-                  {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
-                </button>
+                  <button
+                    onClick={() => {
+                      store.setActiveView(doc.id, 1);
+                      handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
+                      if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
+                    }}
+                    title={doc.title}
+                    className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1"
+                  >
+                    <span className="max-w-[120px] truncate sm:max-w-[180px]">
+                      {idx + 1}. {doc.kind === 'whiteboard' ? 'Whiteboard' : doc.title}
+                    </span>
+                    {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                  </button>
+                  {canEdit && doc.kind !== 'whiteboard' && (
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (window.confirm(`Remove "${doc.title}" from class materials?`)) {
+                          sendWs({ type: 'DELETE_DOCUMENT', docId: doc.id });
+                        }
+                      }}
+                      title={`Delete ${doc.title}`}
+                      className={`mr-1 cursor-pointer rounded p-0.5 transition ${
+                        isLive
+                          ? 'text-zinc-300 hover:bg-white/15 hover:text-white'
+                          : 'text-[#71717A] hover:bg-red-50 hover:text-red-600'
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>

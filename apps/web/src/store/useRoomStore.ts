@@ -98,6 +98,7 @@ interface RoomStoreState {
   setParticipants: (participants: RoomParticipant[]) => void;
   addWaitingParticipant: (p: { id: string; displayName: string }) => void;
   addDocument: (doc: RoomDocument) => void;
+  removeDocument: (docId: string) => void;
   setLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   addQuestion: (q: RoomQuestion) => void;
   addReply: (r: RoomReply) => void;
@@ -211,6 +212,20 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         doc,
       ],
     })),
+
+  removeDocument: (docId) =>
+    set((state) => {
+      const nextDocs = state.documents.filter((d) => d.id !== docId);
+      const fallbackId = nextDocs[0]?.id ?? 'wb-default';
+      return {
+        documents: nextDocs,
+        activeDocId: state.activeDocId === docId ? fallbackId : state.activeDocId,
+        activePage: state.activeDocId === docId ? 1 : state.activePage,
+        panels: state.panels.map((p) =>
+          p.docId === docId ? { ...p, docId: fallbackId, page: 1 } : p
+        ),
+      };
+    }),
 
   setLayout: (layout) => set({ panelCount: layout.panelCount, panels: layout.panels }),
 
