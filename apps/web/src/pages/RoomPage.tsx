@@ -482,6 +482,7 @@ export default function RoomPage() {
     };
     await savePrivateFile(record);
     setPrivateFiles((prev) => [record, ...prev]);
+    handleOpenPrivateFile(record);
   };
 
   const handleOpenPrivateFile = (file: PrivateFileRecord) => {
@@ -1155,11 +1156,11 @@ export default function RoomPage() {
           </div>
         </div>
 
-        {/* Row 2: Dedicated Full-Width Numbered Class Materials Strip + Add Material */}
+        {/* Row 2: Dedicated Full-Width Numbered Class Materials Strip + Private Files View Strip */}
         <div className="flex items-center justify-between gap-2 border-t border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-1.5 sm:px-4 3xl:px-6">
           <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
             {store.documents.map((doc, idx) => {
-              const isLive = activeDoc.id === doc.id;
+              const isLive = !openPrivateFile && activeDoc.id === doc.id;
               return (
                 <div
                   key={doc.id}
@@ -1171,6 +1172,7 @@ export default function RoomPage() {
                 >
                   <button
                     onClick={() => {
+                      handleClosePrivateFile();
                       store.setActiveView(doc.id, 1);
                       handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
                       if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
@@ -1204,6 +1206,54 @@ export default function RoomPage() {
                 </div>
               );
             })}
+
+            {/* Divider + User's Own Private Files View Pills (100% local, invisible to everyone else) */}
+            <span className="mx-0.5 h-4 w-px shrink-0 bg-[#D4D0C5]" />
+            {privateFiles.map((pf) => {
+              const isSelected = openPrivateFile?.file.id === pf.id;
+              return (
+                <div
+                  key={pf.id}
+                  className={`inline-flex shrink-0 items-center rounded-md text-xs font-medium transition ${
+                    isSelected
+                      ? 'bg-emerald-700 text-white'
+                      : 'border border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80'
+                  }`}
+                >
+                  <button
+                    onClick={() => handleOpenPrivateFile(pf)}
+                    title={`Private file (only you can see): ${pf.name}`}
+                    className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1"
+                  >
+                    <Lock className="h-3 w-3 shrink-0" />
+                    <span className="max-w-[120px] truncate sm:max-w-[170px]">{pf.name}</span>
+                  </button>
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (window.confirm(`Delete private file "${pf.name}" from this device?`)) {
+                        void handleDeletePrivateFile(pf.id);
+                      }
+                    }}
+                    title={`Delete private file ${pf.name}`}
+                    className={`mr-1 cursor-pointer rounded p-0.5 transition ${
+                      isSelected
+                        ? 'text-emerald-100 hover:bg-white/15 hover:text-white'
+                        : 'text-emerald-700 hover:bg-red-50 hover:text-red-600'
+                    }`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+            <label
+              title="Add a private file stored only on your device (hidden from host, editors & peers)"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-dashed border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
+            >
+              <Lock className="h-3 w-3" /> + Private
+              <input type="file" className="hidden" onChange={handleAddPrivateFile} />
+            </label>
           </div>
 
           {canEdit && (
@@ -1368,64 +1418,98 @@ export default function RoomPage() {
                 />
               )
             )}
-            <PanelGrid
-              roomId={roomId}
-              panelCount={store.panelCount}
-              panels={store.panels}
-              documents={store.documents}
-              docEdits={store.docEdits}
-              presenterScrolls={store.presenterScrolls}
-              followPresenter={store.followPresenter}
-              remoteCursors={Object.values(remoteCursors)}
-              isCreator={isCreator}
-              canEdit={canEdit}
-              focusedPanelId={focusedPanelId}
-              onToggleFocus={setFocusedPanelId}
-              onChangePanelDoc={handleChangePanelDoc}
-              onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
-              onMoveOp={(opId, dx, dy) => sendWs({ type: 'OP_MOVE', opId, dx, dy })}
-              onLiveDraw={(docId, docVersion, page, kind, payload) =>
-                sendWs({ type: 'LIVE_DRAW', docId, docVersion, page, kind, payload })
-              }
-              onCursorMove={(docId, page, x, y, isLaser) =>
-                sendWs({ type: 'CURSOR_MOVE', docId, page, x, y, isLaser })
-              }
-              onAskPin={(docId, _docVersion, page, x, y) => {
-                store.setActiveView(docId, page);
-                setPendingPin({ x, y });
-                setDrawerTab('qa');
-              }}
-              onSyncDocEdit={(docId, edit) => {
-                store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
-                sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
-              }}
-              onPresenterScroll={(panelId, docId, scrollRatioY, scrollRatioX) =>
-                sendWs({
-                  type: 'PRESENTER_SCROLL',
-                  panelId,
-                  docId,
-                  scrollRatioY,
-                  scrollRatioX,
-                })
-              }
-              renderMediaPanel={(_panel, doc) =>
-                doc.kind === 'video' && doc.r2_key ? (
-                  <VideoSurface
-                    url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
-                    isCreator={isCreator}
-                    syncState={videoSyncMap[doc.id]}
-                    onSyncChange={(isPlaying, currentTime) =>
-                      sendWs({ type: 'VIDEO_SYNC', docId: doc.id, isPlaying, currentTime })
-                    }
-                    onAskAtTimestamp={(seconds) => {
-                      store.setActiveView(doc.id, 1);
-                      setPendingVideoTs(seconds);
-                      setDrawerTab('qa');
-                    }}
+            {openPrivateFile ? (
+              <div className="flex flex-col overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-900/15 bg-emerald-950 px-3.5 py-2 text-xs text-white">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <span className="font-semibold">Private Files View</span>
+                    <span className="text-emerald-200/80">·</span>
+                    <span className="truncate text-emerald-100">{openPrivateFile.file.name}</span>
+                    <span className="hidden sm:inline rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] font-medium text-emerald-200">
+                      Only visible to you
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-white/10 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-white/20">
+                      <Plus className="h-3 w-3" /> Add private
+                      <input type="file" className="hidden" onChange={handleAddPrivateFile} />
+                    </label>
+                    <button
+                      onClick={handleClosePrivateFile}
+                      className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181B] hover:bg-emerald-50"
+                    >
+                      Back to Class View
+                    </button>
+                  </div>
+                </div>
+                <div className="min-h-[520px] flex-1 overflow-auto">
+                  <UniversalFileSurface
+                    url={openPrivateFile.objectUrl}
+                    filename={openPrivateFile.file.name}
                   />
-                ) : null
-              }
-            />
+                </div>
+              </div>
+            ) : (
+              <PanelGrid
+                roomId={roomId}
+                panelCount={store.panelCount}
+                panels={store.panels}
+                documents={store.documents}
+                docEdits={store.docEdits}
+                presenterScrolls={store.presenterScrolls}
+                followPresenter={store.followPresenter}
+                remoteCursors={Object.values(remoteCursors)}
+                isCreator={isCreator}
+                canEdit={canEdit}
+                focusedPanelId={focusedPanelId}
+                onToggleFocus={setFocusedPanelId}
+                onChangePanelDoc={handleChangePanelDoc}
+                onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
+                onMoveOp={(opId, dx, dy) => sendWs({ type: 'OP_MOVE', opId, dx, dy })}
+                onLiveDraw={(docId, docVersion, page, kind, payload) =>
+                  sendWs({ type: 'LIVE_DRAW', docId, docVersion, page, kind, payload })
+                }
+                onCursorMove={(docId, page, x, y, isLaser) =>
+                  sendWs({ type: 'CURSOR_MOVE', docId, page, x, y, isLaser })
+                }
+                onAskPin={(docId, _docVersion, page, x, y) => {
+                  store.setActiveView(docId, page);
+                  setPendingPin({ x, y });
+                  setDrawerTab('qa');
+                }}
+                onSyncDocEdit={(docId, edit) => {
+                  store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
+                  sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
+                }}
+                onPresenterScroll={(panelId, docId, scrollRatioY, scrollRatioX) =>
+                  sendWs({
+                    type: 'PRESENTER_SCROLL',
+                    panelId,
+                    docId,
+                    scrollRatioY,
+                    scrollRatioX,
+                  })
+                }
+                renderMediaPanel={(_panel, doc) =>
+                  doc.kind === 'video' && doc.r2_key ? (
+                    <VideoSurface
+                      url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
+                      isCreator={isCreator}
+                      syncState={videoSyncMap[doc.id]}
+                      onSyncChange={(isPlaying, currentTime) =>
+                        sendWs({ type: 'VIDEO_SYNC', docId: doc.id, isPlaying, currentTime })
+                      }
+                      onAskAtTimestamp={(seconds) => {
+                        store.setActiveView(doc.id, 1);
+                        setPendingVideoTs(seconds);
+                        setDrawerTab('qa');
+                      }}
+                    />
+                  ) : null
+                }
+              />
+            )}
           </div>
 
           {liveCaption && showCaptions && (
@@ -1465,7 +1549,11 @@ export default function RoomPage() {
             </button>
             {!isCreator && (
               <button
-                onClick={() => store.setFollowPresenter(!store.followPresenter)}
+                onClick={() => {
+                  const next = !store.followPresenter;
+                  if (next) handleClosePrivateFile();
+                  store.setFollowPresenter(next);
+                }}
                 title={
                   store.followPresenter
                     ? 'Following presenter live — click to explore in Free View'
@@ -2034,42 +2122,6 @@ export default function RoomPage() {
           }
         }}
       />
-
-      {/* Private Personal File Viewer & Editor Overlay (100% local — only visible to you) */}
-      {openPrivateFile && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-3 sm:p-6"
-          onClick={handleClosePrivateFile}
-        >
-          <div
-            className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#18181B] px-3.5 py-2 text-xs text-white">
-              <div className="flex items-center gap-2 min-w-0">
-                <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
-                <span className="font-semibold truncate">{openPrivateFile.file.name}</span>
-                <span className="hidden sm:inline rounded bg-white/15 px-1.5 py-0.5 text-[10px] text-emerald-300">
-                  Private — Only visible to you
-                </span>
-              </div>
-              <button
-                onClick={handleClosePrivateFile}
-                className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
-                title="Close private viewer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 overflow-auto">
-              <UniversalFileSurface
-                url={openPrivateFile.objectUrl}
-                filename={openPrivateFile.file.name}
-              />
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
