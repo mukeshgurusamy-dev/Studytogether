@@ -142,6 +142,11 @@ export default function RoomPage() {
   const [pendingVideoTs, setPendingVideoTs] = useState<number | null>(null);
   const [videoSyncMap, setVideoSyncMap] = useState<Record<string, { isPlaying: boolean; currentTime: number }>>({});
   const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  screenStreamRef.current = screenStream;
+  const sendOfferToViewerRef = useRef<(viewerId: string, stream: MediaStream) => Promise<void>>(
+    async () => {}
+  );
   const [isScreenShareActive, setIsScreenShareActive] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [slowDownCount, setSlowDownCount] = useState(0);
@@ -209,6 +214,7 @@ export default function RoomPage() {
               wasDisconnectedRef.current = false;
             }
             s.hydrateRoomState(msg.state);
+            setIsScreenShareActive(Boolean(msg.state.screenShare?.active));
             const maxOp = (msg.state.operations ?? []).reduce((m: number, o: any) => Math.max(m, o.seq), 0);
             const maxQ = (msg.state.questions ?? []).reduce((m: number, q: any) => Math.max(m, q.seq), 0);
             lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, maxOp, maxQ);
@@ -228,6 +234,18 @@ export default function RoomPage() {
             break;
           case 'PARTICIPANTS_UPDATED':
             s.setParticipants(msg.participants);
+            if (s.me?.role === 'creator' && screenStreamRef.current) {
+              const activeStream = screenStreamRef.current;
+              for (const p of msg.participants ?? []) {
+                if (
+                  p.status === 'admitted' &&
+                  p.id !== s.me.id &&
+                  !peersRef.current.has(p.id)
+                ) {
+                  void sendOfferToViewerRef.current(p.id, activeStream);
+                }
+              }
+            }
             break;
           case 'PERMISSION_CHANGED':
             s.updatePermission(msg.participantId, msg.canEdit);
@@ -724,10 +742,52 @@ export default function RoomPage() {
     }
   };
 
+  const sendOfferToViewer = useCallback(
+    async (viewerId: string, stream: MediaStream) => {
+      if (peersRef.current.has(viewerId)) return;
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      peersRef.current.set(viewerId, pc);
+      stream.getTracks().forEach((track) => {
+        const sender = pc.addTrack(track, stream);
+        if (track.kind === 'video') {
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) {
+            params.encodings = [{}];
+          }
+          params.encodings[0].maxBitrate = 1_500_000;
+          params.encodings[0].maxFramerate = 15;
+          (params as any).degradationPreference = 'maintain-resolution';
+          void sender.setParameters(params).catch(() => {});
+        }
+      });
+      pc.onicecandidate = (ev) => {
+        if (ev.candidate) {
+          sendWs({
+            type: 'RTC_SIGNAL',
+            targetParticipantId: viewerId,
+            signalType: 'ice',
+            payload: ev.candidate,
+          });
+        }
+      };
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      sendWs({
+        type: 'RTC_SIGNAL',
+        targetParticipantId: viewerId,
+        signalType: 'offer',
+        payload: offer,
+      });
+    },
+    [sendWs]
+  );
+  sendOfferToViewerRef.current = sendOfferToViewer;
+
   const startScreenShare = async () => {
     try {
       const { combinedStream: stream, cleanup } = await createScreenShareWithMixedAudio();
       screenCleanupRef.current = cleanup;
+      screenStreamRef.current = stream;
       setScreenStream(stream);
       setIsScreenShareActive(true);
       sendWs({ type: 'SCREEN_SHARE_STATE', active: true });
@@ -744,39 +804,7 @@ export default function RoomPage() {
 
       const viewers = admittedParticipants.filter((p) => p.id !== store.me?.id);
       for (const viewer of viewers) {
-        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-        peersRef.current.set(viewer.id, pc);
-        stream.getTracks().forEach((track) => {
-          const sender = pc.addTrack(track, stream);
-          if (track.kind === 'video') {
-            const params = sender.getParameters();
-            if (!params.encodings || params.encodings.length === 0) {
-              params.encodings = [{}];
-            }
-            params.encodings[0].maxBitrate = 1_500_000;
-            params.encodings[0].maxFramerate = 15;
-            (params as any).degradationPreference = 'maintain-resolution';
-            void sender.setParameters(params).catch(() => {});
-          }
-        });
-        pc.onicecandidate = (ev) => {
-          if (ev.candidate) {
-            sendWs({
-              type: 'RTC_SIGNAL',
-              targetParticipantId: viewer.id,
-              signalType: 'ice',
-              payload: ev.candidate,
-            });
-          }
-        };
-        const offer = await pc.createOffer();
-        await pc.setLocalDescription(offer);
-        sendWs({
-          type: 'RTC_SIGNAL',
-          targetParticipantId: viewer.id,
-          signalType: 'offer',
-          payload: offer,
-        });
+        await sendOfferToViewer(viewer.id, stream);
       }
 
       stream.getVideoTracks()[0].onended = () => stopScreenShare();

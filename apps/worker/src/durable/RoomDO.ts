@@ -469,6 +469,7 @@ export class RoomDO extends DurableObject<Env> {
 
     const layoutRaw = this.getMeta('layout');
     const presenterRaw = this.getMeta('presenterDoc');
+    const screenShareRaw = this.getMeta('screenShare');
     const editRows = this.sql
       .exec<{ key: string; value: string }>("SELECT key, value FROM room_meta WHERE key LIKE 'doc_edit:%'")
       .toArray();
@@ -491,6 +492,7 @@ export class RoomDO extends DurableObject<Env> {
       docEdits,
       layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
       presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
+      screenShare: screenShareRaw ? JSON.parse(screenShareRaw) : { active: false },
       operations,
       questions: questions.map((q) => ({
         ...q,
@@ -850,6 +852,7 @@ export class RoomDO extends DurableObject<Env> {
       }
       case 'SCREEN_SHARE_STATE': {
         if (sender.role !== 'creator') return;
+        this.setMeta('screenShare', JSON.stringify({ active: msg.active, creatorId: sender.id }));
         this.broadcastAdmitted({
           type: 'SCREEN_SHARE_UPDATED',
           active: msg.active,
