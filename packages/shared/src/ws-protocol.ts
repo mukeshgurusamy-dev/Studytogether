@@ -179,6 +179,13 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     textContent: z.string().max(400_000).optional(),
     tableRows: z.array(z.array(z.string())).max(600).optional(),
   }),
+  z.object({
+    type: z.literal('TIMER_UPDATE'),
+    mode: z.enum(['focus', 'break']),
+    running: z.boolean(),
+    remainingSec: z.number().int().min(0).max(7200),
+    durationSec: z.number().int().min(60).max(7200),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

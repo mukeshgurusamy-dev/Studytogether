@@ -517,6 +517,7 @@ export class RoomDO extends DurableObject<Env> {
     const layoutRaw = this.getMeta('layout');
     const presenterRaw = this.getMeta('presenterDoc');
     const screenShareRaw = this.getMeta('screenShare');
+    const timerRaw = this.getMeta('state:timer');
     const editRows = this.sql
       .exec<{ key: string; value: string }>("SELECT key, value FROM room_meta WHERE key LIKE 'doc_edit:%'")
       .toArray();
@@ -540,6 +541,9 @@ export class RoomDO extends DurableObject<Env> {
       layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
       presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
       screenShare: screenShareRaw ? JSON.parse(screenShareRaw) : { active: false },
+      timer: timerRaw
+        ? JSON.parse(timerRaw)
+        : { mode: 'focus', running: false, remainingSec: 25 * 60, durationSec: 25 * 60, updatedAt: Date.now() },
       operations,
       questions: questions.map((q) => ({
         ...q,
@@ -1219,6 +1223,19 @@ export class RoomDO extends DurableObject<Env> {
           type: 'CAPTION_BROADCAST',
           caption: { seq, docId: msg.docId, page: msg.page, text: msg.text, createdAt: now },
         });
+        break;
+      }
+      case 'TIMER_UPDATE': {
+        if (sender.role !== 'creator' && !sender.can_edit) return;
+        const timer = {
+          mode: msg.mode,
+          running: msg.running,
+          remainingSec: msg.remainingSec,
+          durationSec: msg.durationSec,
+          updatedAt: Date.now(),
+        };
+        this.saveJsonMeta('state:timer', timer);
+        this.broadcastAdmitted({ type: 'TIMER_UPDATED', timer });
         break;
       }
     }

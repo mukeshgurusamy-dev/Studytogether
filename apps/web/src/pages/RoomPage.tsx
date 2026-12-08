@@ -29,6 +29,7 @@ import {
   StickyNote,
   Sun,
   ThumbsUp,
+  Timer,
   Type,
   Undo2,
   Upload,
@@ -38,8 +39,10 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import AttachmentPreview from '../components/AttachmentPreview';
+import FocusPomodoroBar, { formatTimerClock, type SyncedTimerState } from '../components/FocusPomodoroBar';
 import NotificationToasts, { playNotificationChime, type RoomToast } from '../components/NotificationToasts';
 import PanelGrid from '../components/PanelGrid';
+import { focusAudio, type FocusNoiseKind } from '../lib/focus-audio';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
 import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
@@ -135,6 +138,17 @@ export default function RoomPage() {
   const [flagCounts, setFlagCounts] = useState<Record<string, number>>({});
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showHostMenu, setShowHostMenu] = useState(false);
+  const [showTimerMenu, setShowTimerMenu] = useState(false);
+  const [focusNoise, setFocusNoise] = useState<FocusNoiseKind>('off');
+  const [timerState, setTimerState] = useState<SyncedTimerState>({
+    mode: 'focus',
+    running: false,
+    remainingSec: 25 * 60,
+    durationSec: 25 * 60,
+    updatedAt: Date.now(),
+  });
+  const [displayRemainingSec, setDisplayRemainingSec] = useState(25 * 60);
+  const timerDoneChimeRef = useRef(false);
   const [focusedPanelId, setFocusedPanelId] = useState<string | null>(null);
   const supportsScreenShare =
     typeof navigator !== 'undefined' &&
@@ -219,6 +233,9 @@ export default function RoomPage() {
             }
             s.hydrateRoomState(msg.state);
             setIsScreenShareActive(Boolean(msg.state.screenShare?.active));
+            if (msg.state.timer) {
+              setTimerState(msg.state.timer);
+            }
             const maxOp = (msg.state.operations ?? []).reduce((m: number, o: any) => Math.max(m, o.seq), 0);
             const maxQ = (msg.state.questions ?? []).reduce((m: number, q: any) => Math.max(m, q.seq), 0);
             lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, maxOp, maxQ);
@@ -451,6 +468,12 @@ export default function RoomPage() {
           case 'CAPTION_BROADCAST':
             setLiveCaption(msg.caption?.text ?? null);
             break;
+          case 'TIMER_UPDATED':
+            if (msg.timer) {
+              timerDoneChimeRef.current = false;
+              setTimerState(msg.timer);
+            }
+            break;
           case 'BANNER_NOTICE':
           case 'ERROR':
             if (msg.message) s.setBannerNotice(msg.message);
@@ -495,9 +518,30 @@ export default function RoomPage() {
     };
   }, [roomId, navigate]);
 
-  // Clean up media streams, recorder, SpeechRecognition, peer connections, and private object URLs on unmount
+  // Local smooth 1s countdown derived from synced Pomodoro timestamp
+  useEffect(() => {
+    const computeRemaining = () => {
+      if (!timerState.running) return timerState.remainingSec;
+      const elapsed = Math.floor((Date.now() - timerState.updatedAt) / 1000);
+      return Math.max(0, timerState.remainingSec - elapsed);
+    };
+    setDisplayRemainingSec(computeRemaining());
+    if (!timerState.running) return;
+    const id = window.setInterval(() => {
+      const rem = computeRemaining();
+      setDisplayRemainingSec(rem);
+      if (rem === 0 && !timerDoneChimeRef.current) {
+        timerDoneChimeRef.current = true;
+        if (!notifMutedRef.current) playNotificationChime('high');
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+  }, [timerState]);
+
+  // Clean up media streams, recorder, SpeechRecognition, peer connections, focus audio, and private object URLs on unmount
   useEffect(() => {
     return () => {
+      focusAudio.stop();
       if (openPrivateFileRef.current) {
         URL.revokeObjectURL(openPrivateFileRef.current.objectUrl);
       }
@@ -1230,6 +1274,41 @@ export default function RoomPage() {
                 {lowDataMode ? 'Low-Data ON' : 'Low-Data'}
               </button>
             )}
+
+            <div className="relative">
+              <button
+                onClick={() => {
+                  setShowTimerMenu((v) => !v);
+                  setShowHostMenu(false);
+                  setShowAddMenu(false);
+                }}
+                title="Shared Pomodoro timer, focus noise & personal goals"
+                className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-medium ${
+                  timerState.running
+                    ? 'border-[#2563EB]/40 bg-[#EFF6FF] text-[#2563EB]'
+                    : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+                }`}
+              >
+                <Timer className="h-3.5 w-3.5" />
+                <span className="font-mono-code text-[11px]">{formatTimerClock(displayRemainingSec)}</span>
+              </button>
+              {showTimerMenu && (
+                <FocusPomodoroBar
+                  roomId={roomId}
+                  canControl={isCreator || canEdit}
+                  timer={timerState}
+                  displayRemainingSec={displayRemainingSec}
+                  noise={focusNoise}
+                  onChangeNoise={setFocusNoise}
+                  onUpdateTimer={(next) => {
+                    timerDoneChimeRef.current = false;
+                    setTimerState({ ...next, updatedAt: Date.now() });
+                    sendWs({ type: 'TIMER_UPDATE', ...next });
+                  }}
+                  onClose={() => setShowTimerMenu(false)}
+                />
+              )}
+            </div>
 
             <button
               onClick={() => setNotifMuted((m) => !m)}
