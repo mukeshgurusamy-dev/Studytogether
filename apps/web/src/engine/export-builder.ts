@@ -66,6 +66,17 @@ function hexToRgbTuple(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
+function sanitizePdfText(text: string): string {
+  return text
+    .replace(/[\u2192\u2794]/g, '->')
+    .replace(/[\u2190]/g, '<-')
+    .replace(/[\u2014\u2013]/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2026/g, '...')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
+}
+
 export async function buildAnnotatedNotesPdf(
   roomId: string,
   snapshot: ExportSnapshot
@@ -77,8 +88,8 @@ export async function buildAnnotatedNotesPdf(
 
   // Title / Summary cover page
   const cover = outPdf.addPage([595, 842]);
-  cover.drawText(snapshot.roomTitle, { x: 48, y: 770, size: 22, font: boldFont, color: rgb(0.09, 0.09, 0.11) });
-  cover.drawText(`StudyTogether Session Notes (Snapshot seq #${snapshot.snapshotSeq})`, {
+  cover.drawText(sanitizePdfText(snapshot.roomTitle), { x: 48, y: 770, size: 22, font: boldFont, color: rgb(0.09, 0.09, 0.11) });
+  cover.drawText(sanitizePdfText(`StudyTogether Session Notes (Snapshot seq #${snapshot.snapshotSeq})`), {
     x: 48,
     y: 742,
     size: 11,
@@ -119,17 +130,30 @@ export async function buildAnnotatedNotesPdf(
         (o) => o.doc_id === doc.id && o.doc_version === doc.version && o.page === p
       );
 
+      const erasedIds = new Set<string>();
       for (const op of ops) {
+        if (op.kind === 'erase') {
+          try {
+            const pObj = JSON.parse(op.payload_json) as { targetOpIds?: string[] };
+            pObj.targetOpIds?.forEach((id) => erasedIds.add(id));
+          } catch {
+            // ignore malformed erase payload
+          }
+        }
+      }
+
+      for (const op of ops) {
+        if (op.kind === 'erase' || erasedIds.has(op.op_id)) continue;
         if (op.kind === 'stroke' || op.kind === 'highlighter') {
           const payload = JSON.parse(op.payload_json) as {
             points: NormalizedPoint[];
             color: string;
             size: number;
           };
-          // Invert Y for pdf-lib's bottom-left coordinate origin
+          // Top-left coordinates for SVG path; drawSvgPath at (0, height) maps +Y downward
           const pdfPoints = payload.points.map(([nx, ny, pr]) => [
             nx * width,
-            (1 - ny) * height,
+            ny * height,
             pr,
           ]);
           const outline = getStroke(pdfPoints, {
@@ -187,7 +211,7 @@ export async function buildAnnotatedNotesPdf(
             fontSize: number;
           };
           const [r, g, b] = hexToRgbTuple(t.color);
-          page.drawText(t.text, {
+          page.drawText(sanitizePdfText(t.text), {
             x: t.x * width,
             y: (1 - t.y) * height,
             size: t.fontSize,
@@ -204,7 +228,7 @@ export async function buildAnnotatedNotesPdf(
       if (pageQuestions.length > 0) {
         const qaPage = outPdf.addPage([595, 842]);
         let cursorY = 790;
-        qaPage.drawText(`${doc.title} (v${doc.version}) — Page ${p} Questions`, {
+        qaPage.drawText(sanitizePdfText(`${doc.title} (v${doc.version}) - Page ${p} Questions`), {
           x: 48,
           y: cursorY,
           size: 14,
@@ -215,7 +239,7 @@ export async function buildAnnotatedNotesPdf(
         for (const q of pageQuestions) {
           if (cursorY < 80) break;
           qaPage.drawText(
-            `[${q.author_display}] (${q.resolution_status}, +${q.supporter_count}): ${q.body.slice(0, 95)}`,
+            sanitizePdfText(`[${q.author_display}] (${q.resolution_status}, +${q.supporter_count}): ${q.body.slice(0, 95)}`),
             { x: 48, y: cursorY, size: 10, font: boldFont }
           );
           cursorY -= 16;
@@ -223,7 +247,7 @@ export async function buildAnnotatedNotesPdf(
           const qReplies = snapshot.replies.filter((r) => r.question_id === q.id);
           for (const rep of qReplies) {
             if (cursorY < 60) break;
-            qaPage.drawText(`   -> ${rep.author_display}: ${rep.body.slice(0, 90)}`, {
+            qaPage.drawText(sanitizePdfText(`   -> ${rep.author_display}: ${rep.body.slice(0, 90)}`), {
               x: 56,
               y: cursorY,
               size: 9.5,
