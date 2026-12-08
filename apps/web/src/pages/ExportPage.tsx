@@ -57,8 +57,8 @@ export default function ExportPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F7F4] p-6 text-[#18181B]">
-      <div className="mx-auto max-w-2xl rounded-xl border border-[#E2DFD7] bg-white p-6">
+    <div className="min-h-screen bg-[#F8F7F4] p-3 sm:p-6 text-[#18181B]">
+      <div className="mx-auto max-w-2xl 3xl:max-w-3xl rounded-xl border border-[#E2DFD7] bg-white p-4 sm:p-6">
         <div className="flex items-center justify-between border-b border-[#E2DFD7] pb-4">
           <div>
             <p className="text-xs font-medium text-[#15803D]">Session Export Ready</p>

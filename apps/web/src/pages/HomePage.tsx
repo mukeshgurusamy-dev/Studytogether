@@ -35,29 +35,30 @@ export default function HomePage() {
     <div className="min-h-screen bg-[#F8F7F4] text-[#18181B]">
       {/* Navigation */}
       <header className="sticky top-0 z-30 border-b border-[#E2DFD7] bg-[#F8F7F4]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6">
-          <Link to="/" className="flex items-center gap-2.5">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-6xl 3xl:max-w-7xl 4xl:max-w-[1600px] items-center justify-between gap-2 px-3 sm:px-6">
+          <Link to="/" className="flex items-center gap-2 shrink-0">
             <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#18181B] text-xs font-bold text-[#F8F7F4]">
               ST
             </span>
-            <span className="font-display text-lg font-bold tracking-tight">StudyTogether</span>
+            <span className="font-display text-base sm:text-lg font-bold tracking-tight">
+              StudyTogether
+            </span>
           </Link>
-          <nav className="hidden items-center gap-7 text-sm font-medium text-[#52525B] md:flex">
+          <nav className="hidden items-center gap-7 text-sm font-medium text-[#52525B] lg:flex">
             <a href="#how-it-works" className="hover:text-[#18181B]">How it works</a>
             <a href="#freedom" className="hover:text-[#18181B]">Student freedom</a>
-            <a href="#exports" className="hover:text-[#18181B]">Exports</a>
             <a href="#faq" className="hover:text-[#18181B]">FAQ</a>
           </nav>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               to="/hub"
-              className="rounded-md border border-[#E2DFD7] bg-white px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+              className="hidden sm:inline-flex rounded-md border border-[#E2DFD7] bg-white px-3.5 py-2 text-sm font-medium text-[#18181B] hover:bg-[#F1EFEA]"
             >
               Join classroom
             </Link>
             <Link
               to="/hub"
-              className="rounded-md bg-[#2563EB] px-4 py-2 text-sm font-medium text-white hover:bg-[#1D4ED8]"
+              className="rounded-md bg-[#2563EB] px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-medium text-white hover:bg-[#1D4ED8]"
             >
               Try now
             </Link>
@@ -66,13 +67,13 @@ export default function HomePage() {
       </header>
 
       {/* Isolated Hero */}
-      <section className="mx-auto max-w-6xl px-4 pb-16 pt-14 sm:px-6 lg:pt-20">
-        <div className="max-w-3xl">
+      <section className="mx-auto max-w-6xl 3xl:max-w-7xl 4xl:max-w-[1600px] px-4 pb-16 pt-10 sm:px-6 sm:pt-14 xl:pt-20">
+        <div className="max-w-3xl 4xl:max-w-4xl">
           <p className="inline-flex items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-3 py-1 text-xs font-medium text-[#52525B]">
             <ShieldCheck className="h-3.5 w-3.5 text-[#2563EB]" />
             Freedom-first collaborative study rooms
           </p>
-          <h1 className="font-display mt-5 text-4xl font-bold tracking-tight text-[#18181B] sm:text-5xl lg:text-6xl">
+          <h1 className="font-display mt-5 text-3xl font-bold tracking-tight text-[#18181B] sm:text-4xl lg:text-5xl 2xl:text-6xl">
             Open your notes with a friend. Point at what you don&apos;t understand. Keep the explanation.
           </h1>
           <p className="mt-5 text-lg leading-relaxed text-[#52525B]">
@@ -233,8 +234,8 @@ export default function HomePage() {
       </section>
 
       {/* Why StudyTogether Exists / Student Freedom */}
-      <section id="freedom" className="border-t border-[#E2DFD7] bg-white py-16">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <section id="freedom" className="border-t border-[#E2DFD7] bg-white py-14 sm:py-16">
+        <div className="mx-auto max-w-6xl 3xl:max-w-7xl 4xl:max-w-[1600px] px-4 sm:px-6">
           <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
             Freedom for every admitted student
           </h2>
@@ -287,9 +288,9 @@ export default function HomePage() {
       </section>
 
       {/* How it Works + Exports */}
-      <section id="how-it-works" className="mx-auto max-w-6xl px-4 py-16 sm:px-6">
+      <section id="how-it-works" className="mx-auto max-w-6xl 3xl:max-w-7xl 4xl:max-w-[1600px] px-4 py-14 sm:px-6 sm:py-16">
         <h2 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">How it works</h2>
-        <div className="mt-8 grid gap-4 sm:grid-cols-5">
+        <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
           {[
             ['1. Create', 'Start with a blank page or PDF and get a 6-char password.'],
             ['2. Admit', 'Share the link; approve guests from the waiting room.'],

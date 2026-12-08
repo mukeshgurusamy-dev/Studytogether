@@ -12,6 +12,9 @@ export default function DemoRoomPage() {
   const [pendingPin, setPendingPin] = useState<{ x: number; y: number } | null>(null);
   const [demoNotes, setDemoNotes] = useState('');
   const [tab, setTab] = useState<'qa' | 'notes'>('qa');
+  const [showDrawer, setShowDrawer] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth >= 768
+  );
 
   const demoQuestions = store.questions.filter((q) => q.doc_id === 'demo-wb');
 
@@ -42,31 +45,32 @@ export default function DemoRoomPage() {
   };
 
   return (
-    <div className="flex h-screen flex-col bg-[#F8F7F4] text-[#18181B]">
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-[#E2DFD7] bg-white px-4">
-        <div className="flex items-center gap-3">
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F8F7F4] text-[#18181B]">
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] bg-white px-3 py-1.5 sm:px-4">
+        <div className="flex items-center gap-2 sm:gap-3">
           <Link to="/" className="font-display text-sm font-bold">
             StudyTogether
           </Link>
-          <span className="rounded-full bg-[#EFF6FF] px-2.5 py-0.5 text-xs font-medium text-[#2563EB]">
-            Interactive Demo Room
+          <span className="rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-medium text-[#2563EB]">
+            Demo
           </span>
         </div>
 
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-2 sm:gap-3 text-xs">
           <label className="flex items-center gap-1.5 font-medium">
             <input
               type="checkbox"
               checked={demoCanEdit}
               onChange={(e) => setDemoCanEdit(e.target.checked)}
             />
-            Simulate Can Edit
+            <span className="hidden sm:inline">Simulate Can Edit</span>
+            <span className="sm:hidden">Can Edit</span>
           </label>
           <Link
             to="/hub"
-            className="rounded-md bg-[#2563EB] px-3 py-1.5 font-semibold text-white hover:bg-[#1D4ED8]"
+            className="rounded-md bg-[#2563EB] px-2.5 sm:px-3 py-1.5 font-semibold text-white hover:bg-[#1D4ED8]"
           >
-            Create real room
+            Create room
           </Link>
         </div>
       </header>
@@ -138,18 +142,22 @@ export default function DemoRoomPage() {
             />
           </div>
 
-          <div className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[#E2DFD7] bg-white px-3 py-1.5 shadow-md">
+          <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-center gap-2 border-t border-[#E2DFD7] bg-white/95 px-3 py-2 lg:inset-x-auto lg:bottom-4 lg:left-1/2 lg:-translate-x-1/2 lg:rounded-full lg:border lg:py-1.5 lg:shadow-md">
             <button
               onClick={() => {
                 store.setTool('ask_pin');
                 setTab('qa');
+                setShowDrawer(true);
               }}
               className="inline-flex items-center gap-1.5 rounded-full bg-[#2563EB] px-3.5 py-1.5 text-xs font-semibold text-white"
             >
               <HelpCircle className="h-3.5 w-3.5" /> Ask on diagram
             </button>
             <button
-              onClick={() => setTab('notes')}
+              onClick={() => {
+                setTab('notes');
+                setShowDrawer(true);
+              }}
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
             >
               <StickyNote className="h-3.5 w-3.5" /> My Notes
@@ -157,21 +165,33 @@ export default function DemoRoomPage() {
           </div>
         </main>
 
-        <aside className="flex w-80 shrink-0 flex-col border-l border-[#E2DFD7] bg-white p-3">
-          <div className="mb-3 flex border-b border-[#E2DFD7] text-xs font-medium">
-            <button
-              onClick={() => setTab('qa')}
-              className={`flex-1 pb-2 ${tab === 'qa' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
-            >
-              Q&amp;A ({demoQuestions.length})
-            </button>
-            <button
-              onClick={() => setTab('notes')}
-              className={`flex-1 pb-2 ${tab === 'notes' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
-            >
-              My Notes
-            </button>
-          </div>
+        {showDrawer && (
+          <>
+            <div
+              onClick={() => setShowDrawer(false)}
+              className="fixed inset-0 z-30 bg-black/30 lg:hidden"
+            />
+            <aside className="fixed inset-x-0 bottom-0 z-40 flex h-[70dvh] flex-col rounded-t-2xl border-t border-[#E2DFD7] bg-white p-3 shadow-2xl lg:static lg:z-auto lg:h-auto lg:w-80 lg:shrink-0 lg:rounded-none lg:border-l lg:border-t-0 lg:shadow-none xl:w-96">
+              <div className="mb-3 flex items-center border-b border-[#E2DFD7] text-xs font-medium">
+                <button
+                  onClick={() => setTab('qa')}
+                  className={`flex-1 pb-2 ${tab === 'qa' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+                >
+                  Q&amp;A ({demoQuestions.length})
+                </button>
+                <button
+                  onClick={() => setTab('notes')}
+                  className={`flex-1 pb-2 ${tab === 'notes' ? 'border-b-2 border-[#2563EB] text-[#2563EB]' : 'text-[#52525B]'}`}
+                >
+                  My Notes
+                </button>
+                <button
+                  onClick={() => setShowDrawer(false)}
+                  className="ml-2 pb-2 text-[#52525B] lg:hidden"
+                >
+                  Close
+                </button>
+              </div>
 
           {tab === 'qa' ? (
             <>
@@ -225,7 +245,9 @@ export default function DemoRoomPage() {
               className="flex-1 rounded border border-[#E2DFD7] bg-[#F8F7F4] p-3 text-sm"
             />
           )}
-        </aside>
+            </aside>
+          </>
+        )}
       </div>
     </div>
   );

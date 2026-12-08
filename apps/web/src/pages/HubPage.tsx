@@ -96,7 +96,7 @@ export default function HubPage() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-5xl gap-8 px-4 py-10 md:grid-cols-2">
+      <main className="mx-auto grid max-w-5xl 3xl:max-w-6xl gap-6 px-3 py-6 sm:px-6 sm:py-10 lg:grid-cols-2">
         {/* Left: Create Classroom (Creator Auth) */}
         <section className="rounded-xl border border-[#E2DFD7] bg-white p-6">
           <h1 className="font-display text-xl font-bold">Create a classroom</h1>
