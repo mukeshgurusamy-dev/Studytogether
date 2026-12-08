@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowUpRight,
+  Bell,
+  BellOff,
   Bookmark,
   CheckCircle2,
   Download,
@@ -34,6 +36,7 @@ import {
 } from 'lucide-react';
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import AttachmentPreview from '../components/AttachmentPreview';
+import NotificationToasts, { playNotificationChime, type RoomToast } from '../components/NotificationToasts';
 import PanelGrid from '../components/PanelGrid';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
 import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
@@ -66,6 +69,37 @@ export default function RoomPage() {
   const [drawerTab, setDrawerTab] = useState<'qa' | 'participants' | 'notes' | null>(() =>
     typeof window !== 'undefined' && window.innerWidth >= 768 ? 'qa' : null
   );
+  const drawerTabRef = useRef(drawerTab);
+  drawerTabRef.current = drawerTab;
+  const [toasts, setToasts] = useState<RoomToast[]>([]);
+  const [unreadQaCount, setUnreadQaCount] = useState(0);
+  const [notifMuted, setNotifMuted] = useState(false);
+  const notifMutedRef = useRef(notifMuted);
+  notifMutedRef.current = notifMuted;
+  const myQuestionTempIdsRef = useRef<Set<string>>(new Set());
+
+  const pushToast = useCallback(
+    (
+      toast: Omit<RoomToast, 'id' | 'createdAt'>,
+      chimePriority: 'normal' | 'high' = 'normal'
+    ) => {
+      const id = crypto.randomUUID();
+      setToasts((prev) => [{ ...toast, id, createdAt: Date.now() }, ...prev].slice(0, 3));
+      if (!notifMutedRef.current) {
+        playNotificationChime(chimePriority);
+      }
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 6000);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (drawerTab === 'qa') {
+      setUnreadQaCount(0);
+    }
+  }, [drawerTab]);
   const [qaFilter, setQaFilter] = useState<'unanswered' | 'supported' | 'mine'>('unanswered');
   const [questionBody, setQuestionBody] = useState('');
   const [isAnonymous, setIsAnonymous] = useState(false);
@@ -180,6 +214,15 @@ export default function RoomPage() {
           }
           case 'PARTICIPANT_WAITING':
             s.addWaitingParticipant(msg.participant);
+            pushToast(
+              {
+                kind: 'waiting',
+                title: `${msg.participant.displayName} wants to join`,
+                body: 'Waiting in the lobby for admission.',
+                actionTab: 'participants',
+              },
+              'normal'
+            );
             break;
           case 'PARTICIPANTS_UPDATED':
             s.setParticipants(msg.participants);
@@ -279,13 +322,74 @@ export default function RoomPage() {
             void handleRtcSignal(msg.fromParticipantId, msg.signalType, msg.payload);
             break;
           }
-          case 'QUESTION_ADDED':
+          case 'QUESTION_ADDED': {
             lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, msg.question.seq ?? 0);
-            s.addQuestion(msg.question);
+            const isMineByTemp = Boolean(
+              msg.clientTempId && myQuestionTempIdsRef.current.has(msg.clientTempId)
+            );
+            if (isMineByTemp && msg.clientTempId) {
+              myQuestionTempIdsRef.current.delete(msg.clientTempId);
+            }
+            const isMine =
+              isMineByTemp ||
+              Boolean(s.me?.id && msg.question.author_id && msg.question.author_id === s.me.id);
+            s.addQuestion({ ...msg.question, isMine });
+            if (!isMine) {
+              if (drawerTabRef.current !== 'qa') {
+                setUnreadQaCount((c) => c + 1);
+              }
+              const asker = msg.question.is_anonymous
+                ? 'Anonymous student'
+                : msg.question.author_display || 'A member';
+              pushToast(
+                {
+                  kind: 'question',
+                  title: `New question from ${asker}`,
+                  body: msg.question.body,
+                  actionTab: 'qa',
+                },
+                s.me?.role === 'creator' ? 'high' : 'normal'
+              );
+            }
             break;
-          case 'QUESTION_REPLIED':
+          }
+          case 'QUESTION_REPLIED': {
             s.addReply(msg.reply);
+            const isMyReply = Boolean(
+              s.me?.id && msg.reply.author_id && msg.reply.author_id === s.me.id
+            );
+            if (!isMyReply) {
+              if (drawerTabRef.current !== 'qa') {
+                setUnreadQaCount((c) => c + 1);
+              }
+              const parentQ = s.questions.find((q) => q.id === msg.reply.question_id);
+              const replier = msg.reply.is_anonymous
+                ? 'Anonymous'
+                : msg.reply.author_display || 'A member';
+              if (parentQ?.isMine) {
+                pushToast(
+                  {
+                    kind: 'reply_mine',
+                    title: `${replier} answered your question`,
+                    body: msg.reply.body,
+                    actionTab: 'qa',
+                  },
+                  'high'
+                );
+              } else {
+                pushToast(
+                  {
+                    kind: 'reply',
+                    title: `${replier} replied in Q&A`,
+                    body: msg.reply.body,
+                    actionTab: 'qa',
+                  },
+                  'normal'
+                );
+              }
+            }
             break;
+          }
           case 'QUESTION_SUPPORTED':
             s.updateQuestionSupport(msg.questionId, msg.supporterCount);
             break;
@@ -467,8 +571,11 @@ export default function RoomPage() {
   const handleAskQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!questionBody.trim()) return;
+    const clientTempId = crypto.randomUUID();
+    myQuestionTempIdsRef.current.add(clientTempId);
     const payload = {
       type: 'QUESTION_ADD',
+      clientTempId,
       docId: activeDoc.id,
       docVersion: activeDoc.version,
       page: store.activePage,
@@ -1008,6 +1115,18 @@ export default function RoomPage() {
             )}
 
             <button
+              onClick={() => setNotifMuted((m) => !m)}
+              className={`inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium ${
+                notifMuted
+                  ? 'border-[#E2DFD7] bg-[#F8F7F4] text-[#71717A]'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+              }`}
+              title={notifMuted ? 'Notification sound muted (click to unmute)' : 'Notification sound ON (click to mute)'}
+            >
+              {notifMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
               onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
               className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] px-2 text-xs font-medium hover:bg-[#F1EFEA]"
               title="Participants"
@@ -1327,10 +1446,16 @@ export default function RoomPage() {
               onClick={() => {
                 store.setTool('ask_pin');
                 setDrawerTab('qa');
+                setUnreadQaCount(0);
               }}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white sm:px-3.5"
+              className="relative inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-[#2563EB] px-3 py-1.5 text-xs font-semibold text-white sm:px-3.5"
             >
               <HelpCircle className="h-3.5 w-3.5" /> Ask
+              {unreadQaCount > 0 && (
+                <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                  {unreadQaCount > 9 ? '9+' : unreadQaCount}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setDrawerTab('notes')}
@@ -1893,6 +2018,22 @@ export default function RoomPage() {
           </>
         )}
       </div>
+
+      {/* Live Q&A / Reply / Lobby Toast Notifications */}
+      <NotificationToasts
+        toasts={toasts}
+        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
+        onSelect={(toast) => {
+          setToasts((prev) => prev.filter((t) => t.id !== toast.id));
+          if (toast.actionTab) {
+            setDrawerTab(toast.actionTab);
+            if (toast.actionTab === 'qa') {
+              setUnreadQaCount(0);
+              if (toast.kind === 'reply_mine') setQaFilter('mine');
+            }
+          }
+        }}
+      />
 
       {/* Private Personal File Viewer & Editor Overlay (100% local — only visible to you) */}
       {openPrivateFile && (
