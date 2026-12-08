@@ -1219,9 +1219,7 @@ export default function RoomPage() {
                   <button
                     onClick={() => {
                       handleClosePrivateFile();
-                      store.setActiveView(doc.id, 1);
                       handleChangePanelDoc(store.panels[0]?.panelId ?? 'p1', doc.id, 1);
-                      if (isCreator) sendWs({ type: 'PRESENTER_NAVIGATE', docId: doc.id, page: 1 });
                     }}
                     title={doc.title}
                     className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1"

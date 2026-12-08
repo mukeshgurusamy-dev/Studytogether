@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
@@ -117,6 +117,18 @@ export default function PanelGrid({
   onPresenterScroll,
   renderMediaPanel,
 }: PanelGridProps) {
+  const [pdfPageCounts, setPdfPageCounts] = useState<Record<string, number>>({});
+  const pageCountHandlersRef = useRef(new Map<string, (n: number) => void>());
+  const getPageCountHandler = (docId: string) => {
+    let fn = pageCountHandlersRef.current.get(docId);
+    if (!fn) {
+      fn = (n: number) =>
+        setPdfPageCounts((prev) => (prev[docId] === n ? prev : { ...prev, [docId]: n }));
+      pageCountHandlersRef.current.set(docId, fn);
+    }
+    return fn;
+  };
+
   const visiblePanels = focusedPanelId
     ? panels.filter((p) => p.panelId === focusedPanelId)
     : panels.slice(0, panelCount);
@@ -164,25 +176,38 @@ export default function PanelGrid({
                   <span className="font-medium truncate">{doc.title}</span>
                 )}
 
-                {doc.kind === 'pdf' && (
-                  <div className="flex items-center gap-1 text-[#52525B]">
-                    <button
-                      onClick={() =>
-                        onChangePanelDoc(panel.panelId, doc.id, Math.max(1, panel.page - 1))
-                      }
-                      className="rounded p-0.5 hover:bg-[#E2DFD7]"
-                    >
-                      <ChevronLeft className="h-3.5 w-3.5" />
-                    </button>
-                    <span>p.{panel.page}</span>
-                    <button
-                      onClick={() => onChangePanelDoc(panel.panelId, doc.id, panel.page + 1)}
-                      className="rounded p-0.5 hover:bg-[#E2DFD7]"
-                    >
-                      <ChevronRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
+                {doc.kind === 'pdf' && (() => {
+                  const totalPages = pdfPageCounts[doc.id] ?? Math.max(1, doc.page_count || 1);
+                  return (
+                    <div className="flex items-center gap-1 text-[#52525B]">
+                      <button
+                        disabled={panel.page <= 1}
+                        onClick={() =>
+                          onChangePanelDoc(panel.panelId, doc.id, Math.max(1, panel.page - 1))
+                        }
+                        className="rounded p-0.5 hover:bg-[#E2DFD7] disabled:opacity-40"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <span>
+                        p.{panel.page}/{totalPages}
+                      </span>
+                      <button
+                        disabled={panel.page >= totalPages}
+                        onClick={() =>
+                          onChangePanelDoc(
+                            panel.panelId,
+                            doc.id,
+                            Math.min(totalPages, panel.page + 1)
+                          )
+                        }
+                        className="rounded p-0.5 hover:bg-[#E2DFD7] disabled:opacity-40"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
 
               <button
@@ -236,6 +261,7 @@ export default function PanelGrid({
                     <PdfSurface
                       url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                       pageNumber={panel.page}
+                      onPageCount={getPageCountHandler(doc.id)}
                     />
                   ) : doc.kind === 'image' && doc.r2_key ? (
                     <ImageSurface
