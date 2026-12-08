@@ -114,6 +114,11 @@ export class RoomDO extends DurableObject<Env> {
         text TEXT NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS question_supporters (
+        question_id TEXT NOT NULL,
+        participant_id TEXT NOT NULL,
+        PRIMARY KEY (question_id, participant_id)
+      );
     `);
     try {
       this.sql.exec('ALTER TABLE documents ADD COLUMN created_seq INTEGER NOT NULL DEFAULT 0');
@@ -356,7 +361,10 @@ export class RoomDO extends DurableObject<Env> {
     const maxSeq = row.left_seq ?? this.getCurrentSeq();
 
     const docs = this.sql
-      .exec('SELECT * FROM documents WHERE created_seq <= ? ORDER BY created_at ASC', maxSeq)
+      .exec(
+        'SELECT * FROM documents WHERE created_seq <= ? AND is_active = 1 ORDER BY created_at ASC',
+        maxSeq
+      )
       .toArray();
 
     const ops = this.sql
@@ -966,17 +974,24 @@ export class RoomDO extends DurableObject<Env> {
         break;
       }
       case 'QUESTION_SUPPORT': {
-        this.sql.exec(
-          'UPDATE questions SET supporter_count = supporter_count + 1 WHERE id = ?',
-          msg.questionId
+        const res = this.sql.exec(
+          'INSERT OR IGNORE INTO question_supporters (question_id, participant_id) VALUES (?, ?)',
+          msg.questionId,
+          sender.id
         );
+        if (res.rowsWritten > 0) {
+          this.sql.exec(
+            'UPDATE questions SET supporter_count = supporter_count + 1 WHERE id = ?',
+            msg.questionId
+          );
+        }
         const updated = this.sql
           .exec<{ supporter_count: number }>(
             'SELECT supporter_count FROM questions WHERE id = ?',
             msg.questionId
           )
           .toArray();
-        if (updated.length > 0) {
+        if (updated.length > 0 && res.rowsWritten > 0) {
           this.broadcastAdmitted({
             type: 'QUESTION_SUPPORTED',
             questionId: msg.questionId,
@@ -1032,6 +1047,16 @@ export class RoomDO extends DurableObject<Env> {
       case 'END_ROOM': {
         if (sender.role !== 'creator') return;
         this.setMeta('status', 'ended');
+        const roomId = this.getMeta('roomId');
+        if (roomId) {
+          try {
+            await this.env.DB.prepare("UPDATE rooms SET status = 'ended' WHERE id = ?")
+              .bind(roomId)
+              .run();
+          } catch {
+            // Ignore D1 error if unavailable in isolated tests
+          }
+        }
         this.broadcastAdmitted({ type: 'ROOM_ENDED' });
         break;
       }
