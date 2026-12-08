@@ -38,6 +38,17 @@ export interface PrivateFileRecord {
   createdAt: number;
 }
 
+export interface FlashcardRecord {
+  id: string;
+  roomId: string;
+  roomTitle: string;
+  front: string;
+  back: string;
+  cardJson: string;
+  dueAt: number;
+  createdAt: number;
+}
+
 interface StudyDbSchema extends DBSchema {
   'private-notes': {
     key: string;
@@ -59,13 +70,18 @@ interface StudyDbSchema extends DBSchema {
     value: PrivateFileRecord;
     indexes: { 'by-room': string };
   };
+  'flashcards': {
+    key: string;
+    value: FlashcardRecord;
+    indexes: { 'by-room': string; 'by-due': number };
+  };
 }
 
 let dbPromise: Promise<IDBPDatabase<StudyDbSchema>> | null = null;
 
 function getDb() {
   if (!dbPromise) {
-    dbPromise = openDB<StudyDbSchema>('studytogether-local', 3, {
+    dbPromise = openDB<StudyDbSchema>('studytogether-local', 4, {
       upgrade(db) {
         if (!db.objectStoreNames.contains('private-notes')) {
           const notes = db.createObjectStore('private-notes', { keyPath: 'id' });
@@ -85,6 +101,11 @@ function getDb() {
         if (!db.objectStoreNames.contains('private-files')) {
           const pf = db.createObjectStore('private-files', { keyPath: 'id' });
           pf.createIndex('by-room', 'roomId');
+        }
+        if (!db.objectStoreNames.contains('flashcards')) {
+          const fc = db.createObjectStore('flashcards', { keyPath: 'id' });
+          fc.createIndex('by-room', 'roomId');
+          fc.createIndex('by-due', 'dueAt');
         }
       },
     });
@@ -140,4 +161,19 @@ export async function getPrivateFilesForRoom(roomId: string): Promise<PrivateFil
 export async function deletePrivateFile(id: string): Promise<void> {
   const db = await getDb();
   await db.delete('private-files', id);
+}
+
+export async function saveFlashcard(card: FlashcardRecord): Promise<void> {
+  const db = await getDb();
+  await db.put('flashcards', card);
+}
+
+export async function getAllFlashcards(): Promise<FlashcardRecord[]> {
+  const db = await getDb();
+  return db.getAll('flashcards');
+}
+
+export async function deleteFlashcard(id: string): Promise<void> {
+  const db = await getDb();
+  await db.delete('flashcards', id);
 }

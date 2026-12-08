@@ -5,6 +5,7 @@ import {
   Bell,
   BellOff,
   Bookmark,
+  BrainCircuit,
   CheckCircle2,
   Download,
   Eraser,
@@ -60,6 +61,7 @@ import {
   getPrivateNotesForRoom,
   removePendingDraft,
   saveBookmark,
+  saveFlashcard,
   savePrivateFile,
   savePrivateNote,
   type BookmarkRecord,
@@ -119,6 +121,7 @@ export default function RoomPage() {
   const [myNoteText, setMyNoteText] = useState('');
   const [privateNotesMap, setPrivateNotesMap] = useState<Record<string, string>>({});
   const [noteStatus, setNoteStatus] = useState<'Saved on this device' | 'Saving...'>('Saved on this device');
+  const [savedCardIds, setSavedCardIds] = useState<Set<string>>(() => new Set());
   const [bookmarks, setBookmarks] = useState<BookmarkRecord[]>([]);
   const [polls, setPolls] = useState<ConceptPollItem[]>([]);
   const [privateFiles, setPrivateFiles] = useState<PrivateFileRecord[]>([]);
@@ -837,6 +840,24 @@ export default function RoomPage() {
       updatedAt: Date.now(),
     });
     setNoteStatus('Saved on this device');
+  };
+
+  const handleSaveAsFlashcard = async (cardKey: string, front: string, back: string) => {
+    if (!front.trim()) return;
+    const { createEmptyCard } = await import('ts-fsrs');
+    const card = createEmptyCard();
+    await saveFlashcard({
+      id: `${roomId}:${cardKey}`,
+      roomId,
+      roomTitle: activeDoc.title,
+      front: front.trim(),
+      back: back.trim() || 'Review session notes',
+      cardJson: JSON.stringify(card),
+      dueAt: Date.now(),
+      createdAt: Date.now(),
+    });
+    setSavedCardIds((prev) => new Set(prev).add(cardKey));
+    store.setBannerNotice('Saved FSRS Flashcard on this device — review anytime from Hub!');
   };
 
   const handleRtcSignal = async (
@@ -1968,6 +1989,25 @@ export default function RoomPage() {
                           >
                             Reply
                           </button>
+                          <button
+                            onClick={() =>
+                              void handleSaveAsFlashcard(
+                                `qa:${q.id}`,
+                                q.body,
+                                qReplies.map((r) => `${r.author_display}: ${r.body}`).join('\n') ||
+                                  'Pending answer — review notes'
+                              )
+                            }
+                            title="Turn this Q&A into an offline FSRS flashcard"
+                            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                              savedCardIds.has(`qa:${q.id}`)
+                                ? 'bg-emerald-50 text-emerald-700'
+                                : 'text-[#52525B] hover:bg-white hover:text-[#18181B]'
+                            }`}
+                          >
+                            <BrainCircuit className="h-3 w-3" />
+                            {savedCardIds.has(`qa:${q.id}`) ? 'Card saved' : '+ Card'}
+                          </button>
                           {q.isMine && q.resolution_status !== 'understood' && (
                             <button
                               onClick={() =>
@@ -2134,6 +2174,21 @@ export default function RoomPage() {
                     >
                       <Bookmark className="h-3 w-3" /> Bookmark
                     </button>
+                    {myNoteText.trim() && (
+                      <button
+                        onClick={() =>
+                          void handleSaveAsFlashcard(
+                            `note:${noteKey}`,
+                            `${activeDoc.title} (Page ${store.activePage})`,
+                            myNoteText
+                          )
+                        }
+                        title="Turn this note into an FSRS flashcard"
+                        className="inline-flex items-center gap-1 rounded border border-[#E2DFD7] px-2 py-0.5 font-medium text-[#2563EB] hover:bg-[#EFF6FF]"
+                      >
+                        <BrainCircuit className="h-3 w-3" /> + Card
+                      </button>
+                    )}
                   </div>
                 </div>
                 {isIosNonStandalone && (
