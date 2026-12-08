@@ -270,7 +270,7 @@ function buildReadableIndexHtml(snapshot: ExportSnapshot): string {
               ? `<p class="att">Attachment: <code>04-qa-attachments/${escapeHtml(cleanFilename(q.attachment_r2_key, 'file'))}</code></p>`
               : ''
           }
-          ${replies ? `<ul>${replies}</ul>` : ''}
+          ${replies ? `<ul class="answers">${replies}</ul>` : ''}
         </div>`;
     })
     .join('');
@@ -279,13 +279,17 @@ function buildReadableIndexHtml(snapshot: ExportSnapshot): string {
 <html lang="en">
 <head>
 <meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>${escapeHtml(snapshot.roomTitle)} — StudyTogether Export</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 820px; margin: 40px auto; padding: 0 20px; color: #18181b; background: #f8f7f4; }
+  body { font-family: system-ui, sans-serif; max-width: 820px; margin: 32px auto; padding: 0 18px; color: #18181b; background: #f8f7f4; }
   h1, h2 { margin-bottom: 8px; }
   .card, .qa { background: #fff; border: 1px solid #e2dfd7; border-radius: 10px; padding: 16px; margin-bottom: 14px; }
   .meta { font-size: 12px; color: #52525b; margin-bottom: 6px; }
   .att { font-size: 12px; color: #2563eb; }
+  .btn { background: #2563eb; color: #fff; border: none; border-radius: 6px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .quiz-on .answers { filter: blur(6px); user-select: none; cursor: pointer; transition: filter .2s; }
+  .quiz-on .answers.revealed { filter: none; user-select: auto; }
 </style>
 </head>
 <body>
@@ -302,8 +306,32 @@ function buildReadableIndexHtml(snapshot: ExportSnapshot): string {
       <li><strong>06-my-private-notes-and-bookmarks.md</strong> — Your private notes and saved moments</li>
     </ul>
   </div>
-  <h2>Questions &amp; Answers (${snapshot.questions.length})</h2>
-  ${qaHtml || '<p>No questions recorded in this snapshot.</p>'}
+  <div style="display:flex;align-items:center;justify-content:space-between;margin:20px 0 12px;">
+    <h2 style="margin:0;">Questions &amp; Answers (${snapshot.questions.length})</h2>
+    <button id="quizBtn" class="btn" type="button">Start Offline Self-Test Mode</button>
+  </div>
+  <p id="quizHint" class="meta" style="display:none;">Self-Test Mode active: answers are blurred. Click any blurred answer to reveal it.</p>
+  <div id="qaList">${qaHtml || '<p>No questions recorded in this snapshot.</p>'}</div>
+  <script>
+    (function(){
+      var btn = document.getElementById('quizBtn');
+      var list = document.getElementById('qaList');
+      var hint = document.getElementById('quizHint');
+      var active = false;
+      btn.addEventListener('click', function(){
+        active = !active;
+        list.classList.toggle('quiz-on', active);
+        hint.style.display = active ? 'block' : 'none';
+        btn.textContent = active ? 'Exit Self-Test Mode' : 'Start Offline Self-Test Mode';
+        document.querySelectorAll('.answers').forEach(function(el){ el.classList.remove('revealed'); });
+      });
+      list.addEventListener('click', function(e){
+        if (!active) return;
+        var ul = e.target.closest('.answers');
+        if (ul) ul.classList.toggle('revealed');
+      });
+    })();
+  </script>
 </body>
 </html>`;
 }
