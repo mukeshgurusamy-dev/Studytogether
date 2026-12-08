@@ -850,10 +850,11 @@ export default function RoomPage() {
       if (last?.isFinal) {
         const text = String(last[0]?.transcript ?? '').trim();
         if (text) {
+          const liveState = useRoomStore.getState();
           sendWs({
             type: 'CAPTION_LINE',
-            docId: activeDoc.id,
-            page: store.activePage,
+            docId: liveState.activeDocId,
+            page: liveState.activePage,
             text,
           });
         }
