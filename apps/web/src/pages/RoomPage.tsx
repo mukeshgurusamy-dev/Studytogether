@@ -199,6 +199,21 @@ export default function RoomPage() {
               },
             }));
             break;
+          case 'LIVE_DRAW_BROADCAST':
+            if (msg.kind === 'clear') {
+              s.clearLiveDraw(msg.participantId);
+            } else {
+              s.setLiveDraw({
+                participantId: msg.participantId,
+                docId: msg.docId,
+                docVersion: msg.docVersion,
+                page: msg.page,
+                kind: msg.kind,
+                payload: msg.payload,
+                updatedAt: Date.now(),
+              });
+            }
+            break;
           case 'DOCUMENT_ADDED': {
             const newDoc = {
               ...msg.document,
@@ -1161,6 +1176,9 @@ export default function RoomPage() {
               onChangePanelDoc={handleChangePanelDoc}
               onCommitOp={(op) => sendWs({ type: 'OP_COMMIT', ...op })}
               onMoveOp={(opId, dx, dy) => sendWs({ type: 'OP_MOVE', opId, dx, dy })}
+              onLiveDraw={(docId, docVersion, page, kind, payload) =>
+                sendWs({ type: 'LIVE_DRAW', docId, docVersion, page, kind, payload })
+              }
               onCursorMove={(docId, page, x, y, isLaser) =>
                 sendWs({ type: 'CURSOR_MOVE', docId, page, x, y, isLaser })
               }

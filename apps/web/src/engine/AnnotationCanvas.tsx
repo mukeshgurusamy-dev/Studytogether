@@ -26,6 +26,10 @@ interface AnnotationCanvasProps {
     payload: unknown;
   }) => void;
   onMoveOp?: (opId: string, dx: number, dy: number) => void;
+  onLiveDraw?: (
+    kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'clear',
+    payload?: unknown
+  ) => void;
   onCursorMove: (x: number, y: number, isLaser: boolean) => void;
   onAskPin: (x: number, y: number) => void;
 }
@@ -46,6 +50,7 @@ export default function AnnotationCanvas({
   canEdit,
   onCommitOp,
   onMoveOp,
+  onLiveDraw,
   onCursorMove,
   onAskPin,
 }: AnnotationCanvasProps) {
@@ -60,6 +65,7 @@ export default function AnnotationCanvas({
   const shapeEndRef = useRef<{ x: number; y: number } | null>(null);
   const draggingOpRef = useRef<DraggingOpState | null>(null);
   const lastCursorSentRef = useRef(0);
+  const lastLiveDrawSentRef = useRef(0);
   const rbushRef = useRef(new RBush<SpatialOpItem>());
   const pageOpsMapRef = useRef<Map<string, RoomOperation>>(new Map());
 
@@ -83,10 +89,12 @@ export default function AnnotationCanvas({
   // never tear down the 120Hz rAF loop or wipe the active canvas.
   const onCommitOpRef = useRef(onCommitOp);
   const onMoveOpRef = useRef(onMoveOp);
+  const onLiveDrawRef = useRef(onLiveDraw);
   const onCursorMoveRef = useRef(onCursorMove);
   const onAskPinRef = useRef(onAskPin);
   onCommitOpRef.current = onCommitOp;
   onMoveOpRef.current = onMoveOp;
+  onLiveDrawRef.current = onLiveDraw;
   onCursorMoveRef.current = onCursorMove;
   onAskPinRef.current = onAskPin;
 
@@ -246,6 +254,68 @@ export default function AnnotationCanvas({
       }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, r.width, r.height);
+
+      // Render peers' live in-progress drawings smoothly (zero React re-renders!)
+      const liveDraws = useRoomStore.getState().liveDraws;
+      const nowMs = Date.now();
+      for (const draw of Object.values(liveDraws)) {
+        if (
+          draw.docId !== docId ||
+          draw.docVersion !== docVersion ||
+          draw.page !== page ||
+          nowMs - draw.updatedAt > 4000
+        ) {
+          continue;
+        }
+        if (draw.kind === 'stroke' || draw.kind === 'highlighter') {
+          const p = draw.payload as { points?: NormalizedPoint[]; color?: string; size?: number };
+          if (p?.points && p.points.length > 0) {
+            renderNormalizedStrokeToCanvas(
+              ctx,
+              p.points,
+              r.width,
+              r.height,
+              p.color ?? '#18181B',
+              p.size ?? 4,
+              draw.kind === 'highlighter'
+            );
+          }
+        } else if (draw.kind === 'rect' || draw.kind === 'arrow') {
+          const s = draw.payload as {
+            x1: number;
+            y1: number;
+            x2: number;
+            y2: number;
+            color: string;
+            size: number;
+          };
+          if (typeof s?.x1 === 'number') {
+            const x1 = s.x1 * r.width;
+            const y1 = s.y1 * r.height;
+            const x2 = s.x2 * r.width;
+            const y2 = s.y2 * r.height;
+            ctx.save();
+            ctx.strokeStyle = s.color ?? '#18181B';
+            ctx.lineWidth = s.size ?? 4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            if (draw.kind === 'rect') {
+              ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+            } else {
+              ctx.beginPath();
+              ctx.moveTo(x1, y1);
+              ctx.lineTo(x2, y2);
+              const angle = Math.atan2(y2 - y1, x2 - x1);
+              const head = 10 + (s.size ?? 4);
+              ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+              ctx.moveTo(x2, y2);
+              ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+        }
+      }
 
       if (draggingOpRef.current) {
         const drag = draggingOpRef.current;
@@ -490,13 +560,33 @@ export default function AnnotationCanvas({
       }
 
       if (!isDrawingRef.current) return;
+      const { color, strokeSize } = useRoomStore.getState();
       if (tool === 'arrow' || tool === 'rect') {
         shapeEndRef.current = { x: pt[0], y: pt[1] };
+        if (shapeStartRef.current && now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+          lastLiveDrawSentRef.current = now;
+          onLiveDrawRef.current?.(tool, {
+            x1: shapeStartRef.current.x,
+            y1: shapeStartRef.current.y,
+            x2: pt[0],
+            y2: pt[1],
+            color,
+            size: strokeSize,
+          });
+        }
         return;
       }
       const events = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [e];
       for (const ev of events) {
         currentPointsRef.current.push(normalize(ev.clientX, ev.clientY, ev.pressure));
+      }
+      if (now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+        lastLiveDrawSentRef.current = now;
+        onLiveDrawRef.current?.(tool === 'highlighter' ? 'highlighter' : 'stroke', {
+          points: currentPointsRef.current,
+          color,
+          size: strokeSize,
+        });
       }
     };
 
@@ -546,6 +636,7 @@ export default function AnnotationCanvas({
 
       if (!isDrawingRef.current) return;
       isDrawingRef.current = false;
+      onLiveDrawRef.current?.('clear');
       const { tool, color, strokeSize } = useRoomStore.getState();
 
       if ((tool === 'arrow' || tool === 'rect') && shapeStartRef.current && shapeEndRef.current) {

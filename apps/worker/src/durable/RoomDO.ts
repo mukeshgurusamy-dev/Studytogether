@@ -727,6 +727,22 @@ export class RoomDO extends DurableObject<Env> {
         );
         break;
       }
+      case 'LIVE_DRAW': {
+        if (!sender.can_edit) return;
+        this.broadcastAdmitted(
+          {
+            type: 'LIVE_DRAW_BROADCAST',
+            participantId: sender.id,
+            docId: msg.docId,
+            docVersion: msg.docVersion,
+            page: msg.page,
+            kind: msg.kind,
+            payload: msg.payload,
+          },
+          sender.id
+        );
+        break;
+      }
       case 'LAYOUT_UPDATE': {
         if (sender.role !== 'creator') return;
         const layout = { panelCount: msg.panelCount, panels: msg.panels };

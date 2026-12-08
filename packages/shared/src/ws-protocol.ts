@@ -51,6 +51,14 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     isLaser: z.boolean().default(false),
   }),
   z.object({
+    type: z.literal('LIVE_DRAW'),
+    docId: z.string().min(1),
+    docVersion: z.number().int().min(1),
+    page: z.number().int().min(1),
+    kind: z.enum(['stroke', 'highlighter', 'rect', 'arrow', 'clear']),
+    payload: z.unknown().optional(),
+  }),
+  z.object({
     type: z.literal('LAYOUT_UPDATE'),
     panelCount: z.number().int().min(1).max(4),
     panels: z.array(PanelConfigSchema).min(1).max(4),

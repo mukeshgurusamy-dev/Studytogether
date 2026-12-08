@@ -27,6 +27,13 @@ interface PanelGridProps {
     payload: unknown;
   }) => void;
   onMoveOp?: (opId: string, dx: number, dy: number) => void;
+  onLiveDraw?: (
+    docId: string,
+    docVersion: number,
+    page: number,
+    kind: 'stroke' | 'highlighter' | 'rect' | 'arrow' | 'clear',
+    payload?: unknown
+  ) => void;
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;
   onAskPin: (docId: string, docVersion: number, page: number, x: number, y: number) => void;
   renderMediaPanel?: (panel: PanelConfig, doc: RoomDocument) => React.ReactNode;
@@ -45,6 +52,7 @@ export default function PanelGrid({
   onChangePanelDoc,
   onCommitOp,
   onMoveOp,
+  onLiveDraw,
   onCursorMove,
   onAskPin,
   renderMediaPanel,
@@ -160,6 +168,9 @@ export default function PanelGrid({
                       canEdit={canEdit}
                       onCommitOp={onCommitOp}
                       onMoveOp={onMoveOp}
+                      onLiveDraw={(kind, payload) =>
+                        onLiveDraw?.(doc.id, doc.version, panel.page, kind, payload)
+                      }
                       onCursorMove={(x, y, isLaser) =>
                         onCursorMove(doc.id, panel.page, x, y, isLaser)
                       }

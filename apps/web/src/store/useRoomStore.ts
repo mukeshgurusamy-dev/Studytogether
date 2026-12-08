@@ -65,6 +65,16 @@ export interface RoomReply {
   created_at: number;
 }
 
+export interface LiveDrawState {
+  participantId: string;
+  docId: string;
+  docVersion: number;
+  page: number;
+  kind: 'stroke' | 'highlighter' | 'rect' | 'arrow';
+  payload: unknown;
+  updatedAt: number;
+}
+
 interface RoomStoreState {
   tool: DrawingTool;
   color: string;
@@ -79,6 +89,7 @@ interface RoomStoreState {
   participants: RoomParticipant[];
   documents: RoomDocument[];
   operations: RoomOperation[];
+  liveDraws: Record<string, LiveDrawState>;
   questions: RoomQuestion[];
   replies: RoomReply[];
   bannerNotice: string | null;
@@ -94,6 +105,8 @@ interface RoomStoreState {
   addOperation: (op: RoomOperation) => void;
   updateOperationPayload: (opId: string, payload: unknown) => void;
   markOpUndone: (opId: string) => void;
+  setLiveDraw: (draw: LiveDrawState) => void;
+  clearLiveDraw: (participantId: string) => void;
   updatePermission: (participantId: string, canEdit: boolean) => void;
   setParticipants: (participants: RoomParticipant[]) => void;
   addWaitingParticipant: (p: { id: string; displayName: string }) => void;
@@ -120,6 +133,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   participants: [],
   documents: [],
   operations: [],
+  liveDraws: {},
   questions: [],
   replies: [],
   bannerNotice: null,
@@ -172,6 +186,19 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     set((state) => ({
       operations: state.operations.filter((o) => o.opId !== opId),
     })),
+
+  setLiveDraw: (draw) =>
+    set((state) => ({
+      liveDraws: { ...state.liveDraws, [draw.participantId]: draw },
+    })),
+
+  clearLiveDraw: (participantId) =>
+    set((state) => {
+      if (!(participantId in state.liveDraws)) return state;
+      const next = { ...state.liveDraws };
+      delete next[participantId];
+      return { liveDraws: next };
+    }),
 
   updatePermission: (participantId, canEdit) =>
     set((state) => {
