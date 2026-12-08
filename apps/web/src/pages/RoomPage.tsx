@@ -11,6 +11,7 @@ import {
   Eraser,
   FileText,
   Hand,
+  Headphones,
   HelpCircle,
   Highlighter,
   Image as ImageIcon,
@@ -18,6 +19,8 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  Mic,
+  MicOff,
   Monitor,
   Moon,
   MoreHorizontal,
@@ -175,6 +178,11 @@ export default function RoomPage() {
   const [isRecording, setIsRecording] = useState(false);
   const [slowDownCount, setSlowDownCount] = useState(0);
   const peersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const voicePeersRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const [voiceJoined, setVoiceJoined] = useState(false);
+  const [micMuted, setMicMuted] = useState(true);
+  const [remoteAudioStreams, setRemoteAudioStreams] = useState<Record<string, MediaStream>>({});
   const recorderRef = useRef<SessionRecorder | null>(null);
   const screenCleanupRef = useRef<(() => void) | null>(null);
   const lastSeenSeqRef = useRef<number>(0);
@@ -585,6 +593,10 @@ export default function RoomPage() {
       screenCleanupRef.current = null;
       peersRef.current.forEach((pc) => pc.close());
       peersRef.current.clear();
+      voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+      voiceStreamRef.current = null;
+      voicePeersRef.current.forEach((pc) => pc.close());
+      voicePeersRef.current.clear();
     };
   }, []);
 
@@ -865,40 +877,126 @@ export default function RoomPage() {
     signalType: 'offer' | 'answer' | 'ice',
     payload: unknown
   ) => {
-    let pc = peersRef.current.get(fromId);
+    const isVoice = Boolean(payload && typeof payload === 'object' && '__voice' in (payload as any));
+    const inner = isVoice ? (payload as any).data : payload;
+    const targetMap = isVoice ? voicePeersRef.current : peersRef.current;
+
+    let pc = targetMap.get(fromId);
     if (!pc && signalType === 'offer') {
       pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-      peersRef.current.set(fromId, pc);
+      targetMap.set(fromId, pc);
+      if (isVoice && voiceStreamRef.current) {
+        voiceStreamRef.current.getTracks().forEach((track) => pc!.addTrack(track, voiceStreamRef.current!));
+      }
       pc.onicecandidate = (ev) => {
         if (ev.candidate) {
           sendWs({
             type: 'RTC_SIGNAL',
             targetParticipantId: fromId,
             signalType: 'ice',
-            payload: ev.candidate,
+            payload: isVoice ? { __voice: true, data: ev.candidate } : ev.candidate,
           });
         }
       };
       pc.ontrack = (ev) => {
-        setScreenStream(ev.streams[0] ?? new MediaStream([ev.track]));
+        const stream = ev.streams[0] ?? new MediaStream([ev.track]);
+        if (isVoice) {
+          setRemoteAudioStreams((prev) => ({ ...prev, [fromId]: stream }));
+        } else {
+          setScreenStream(stream);
+        }
       };
     }
     if (!pc) return;
     if (signalType === 'offer') {
-      await pc.setRemoteDescription(new RTCSessionDescription(payload as RTCSessionDescriptionInit));
+      await pc.setRemoteDescription(new RTCSessionDescription(inner as RTCSessionDescriptionInit));
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       sendWs({
         type: 'RTC_SIGNAL',
         targetParticipantId: fromId,
         signalType: 'answer',
-        payload: answer,
+        payload: isVoice ? { __voice: true, data: answer } : answer,
       });
     } else if (signalType === 'answer') {
-      await pc.setRemoteDescription(new RTCSessionDescription(payload as RTCSessionDescriptionInit));
+      await pc.setRemoteDescription(new RTCSessionDescription(inner as RTCSessionDescriptionInit));
     } else if (signalType === 'ice') {
-      await pc.addIceCandidate(new RTCIceCandidate(payload as RTCIceCandidateInit));
+      await pc.addIceCandidate(new RTCIceCandidate(inner as RTCIceCandidateInit));
     }
+  };
+
+  const joinQuietVoice = async () => {
+    if (voiceJoined) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: false,
+      });
+      // Start muted by default so students never feel forced to speak
+      stream.getAudioTracks().forEach((t) => {
+        t.enabled = false;
+      });
+      voiceStreamRef.current = stream;
+      setMicMuted(true);
+      setVoiceJoined(true);
+
+      const others = admittedParticipants.filter((p) => p.id !== store.me?.id);
+      for (const peer of others) {
+        if (voicePeersRef.current.has(peer.id)) continue;
+        const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+        voicePeersRef.current.set(peer.id, pc);
+        stream.getTracks().forEach((track) => {
+          const sender = pc.addTrack(track, stream);
+          const params = sender.getParameters();
+          if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+          params.encodings[0].maxBitrate = 24_000;
+          void sender.setParameters(params).catch(() => {});
+        });
+        pc.onicecandidate = (ev) => {
+          if (ev.candidate) {
+            sendWs({
+              type: 'RTC_SIGNAL',
+              targetParticipantId: peer.id,
+              signalType: 'ice',
+              payload: { __voice: true, data: ev.candidate },
+            });
+          }
+        };
+        pc.ontrack = (ev) => {
+          const remStream = ev.streams[0] ?? new MediaStream([ev.track]);
+          setRemoteAudioStreams((prev) => ({ ...prev, [peer.id]: remStream }));
+        };
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendWs({
+          type: 'RTC_SIGNAL',
+          targetParticipantId: peer.id,
+          signalType: 'offer',
+          payload: { __voice: true, data: offer },
+        });
+      }
+      store.setBannerNotice('Joined Quiet Library Voice (muted by default — click Mic to speak).');
+    } catch {
+      store.setBannerNotice('Microphone access declined or unavailable.');
+    }
+  };
+
+  const toggleVoiceMute = () => {
+    const nextMuted = !micMuted;
+    voiceStreamRef.current?.getAudioTracks().forEach((t) => {
+      t.enabled = !nextMuted;
+    });
+    setMicMuted(nextMuted);
+  };
+
+  const leaveQuietVoice = () => {
+    voiceStreamRef.current?.getTracks().forEach((t) => t.stop());
+    voiceStreamRef.current = null;
+    voicePeersRef.current.forEach((pc) => pc.close());
+    voicePeersRef.current.clear();
+    setRemoteAudioStreams({});
+    setVoiceJoined(false);
+    setMicMuted(true);
   };
 
   const sendOfferToViewer = useCallback(
@@ -1353,6 +1451,37 @@ export default function RoomPage() {
                 />
               )}
             </div>
+
+            {!voiceJoined ? (
+              <button
+                onClick={() => void joinQuietVoice()}
+                title="Optional Quiet Library Voice (audio-only, muted by default)"
+                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] bg-white px-2 text-xs font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+              >
+                <Headphones className="h-3.5 w-3.5 text-[#2563EB]" />
+                <span className="hidden lg:inline">Voice</span>
+              </button>
+            ) : (
+              <div className="inline-flex h-8 items-center overflow-hidden rounded-md border border-[#2563EB]/40 bg-[#EFF6FF] text-xs font-semibold">
+                <button
+                  onClick={toggleVoiceMute}
+                  title={micMuted ? 'Click to unmute mic' : 'Click to mute mic'}
+                  className={`inline-flex h-full items-center gap-1 px-2 ${
+                    micMuted ? 'text-[#52525B] hover:bg-blue-100' : 'bg-[#2563EB] text-white'
+                  }`}
+                >
+                  {micMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                  <span className="hidden sm:inline">{micMuted ? 'Muted' : 'Live'}</span>
+                </button>
+                <button
+                  onClick={leaveQuietVoice}
+                  title="Leave voice room"
+                  className="flex h-full items-center px-1.5 text-[#52525B] hover:bg-red-50 hover:text-red-600"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            )}
 
             <button
               onClick={() => setNotifMuted((m) => !m)}
@@ -2434,6 +2563,20 @@ export default function RoomPage() {
           }
         }}
       />
+
+      {/* Hidden WebRTC Audio Receivers for Quiet Library Voice Mode */}
+      {Object.entries(remoteAudioStreams).map(([peerId, stream]) => (
+        <audio
+          key={peerId}
+          autoPlay
+          playsInline
+          ref={(el) => {
+            if (el && el.srcObject !== stream) {
+              el.srcObject = stream;
+            }
+          }}
+        />
+      ))}
     </div>
   );
 }
