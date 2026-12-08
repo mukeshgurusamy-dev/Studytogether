@@ -16,11 +16,16 @@ import {
   WrapText,
 } from 'lucide-react';
 import PdfSurface from './PdfSurface';
+import { useSmoothScrollSync, type ScrollSyncTarget } from '../hooks/useSmoothScrollSync';
 
 interface UniversalFileSurfaceProps {
   url: string;
   filename: string;
   pageNumber?: number;
+  isCreator?: boolean;
+  followPresenter?: boolean;
+  syncedScroll?: ScrollSyncTarget;
+  onSendScroll?: (ratioY: number, ratioX: number) => void;
   syncedEdit?: {
     isTable: boolean;
     textContent?: string;
@@ -176,14 +181,36 @@ export default function UniversalFileSurface({
   url,
   filename,
   pageNumber = 1,
+  isCreator = false,
+  followPresenter = false,
+  syncedScroll,
+  onSendScroll,
   syncedEdit,
   onSyncEdit,
 }: UniversalFileSurfaceProps) {
   const kind = detectFileKind(filename);
   const badge = getExtensionBadge(filename);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const syncTimerRef = useRef<number | null>(null);
   const onSyncEditRef = useRef(onSyncEdit);
   onSyncEditRef.current = onSyncEdit;
+
+  useSmoothScrollSync({
+    containerRef: scrollRef,
+    isCreator,
+    followPresenter,
+    syncedScroll,
+    onSendScroll,
+  });
+
+  useSmoothScrollSync({
+    containerRef: textareaRef,
+    isCreator,
+    followPresenter,
+    syncedScroll,
+    onSendScroll,
+  });
 
   const scheduleSync = (edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }) => {
     if (!onSyncEditRef.current) return;
@@ -663,6 +690,7 @@ export default function UniversalFileSurface({
       ) : kind === 'docx' ? (
         isEditing ? (
           <textarea
+            ref={textareaRef}
             value={textContent}
             onChange={(e) => {
               const val = e.target.value;
@@ -686,7 +714,7 @@ export default function UniversalFileSurface({
           />
         )
       ) : kind === 'xlsx' || kind === 'csv' ? (
-        <div className="flex-1 overflow-auto">
+        <div ref={scrollRef} className="flex-1 overflow-auto">
           {tableRows.length === 0 ? (
             <p className="p-6 text-center text-xs text-[#52525B]">Empty spreadsheet.</p>
           ) : (
@@ -744,6 +772,7 @@ export default function UniversalFileSurface({
         </div>
       ) : isEditing ? (
         <textarea
+          ref={textareaRef}
           value={textContent}
           onChange={(e) => {
             const val = e.target.value;
@@ -755,7 +784,7 @@ export default function UniversalFileSurface({
           className="min-h-[480px] w-full flex-1 resize-none border-0 bg-[#FAFAFA] p-4 font-mono text-xs leading-relaxed text-[#18181B] focus:outline-none"
         />
       ) : (
-        <div className="flex-1 overflow-auto bg-[#FAFAFA] p-3 font-mono text-xs leading-relaxed text-[#18181B]">
+        <div ref={scrollRef} className="flex-1 overflow-auto bg-[#FAFAFA] p-3 font-mono text-xs leading-relaxed text-[#18181B]">
           {textContent.split('\n').map((line, i) => (
             <div key={i} className="flex gap-3">
               <span className="w-9 shrink-0 select-none text-right text-[10px] text-[#A1A1AA]">

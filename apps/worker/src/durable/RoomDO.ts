@@ -821,6 +821,20 @@ export class RoomDO extends DurableObject<Env> {
         this.broadcastAdmitted({ type: 'PRESENTER_NAVIGATED', presenter });
         break;
       }
+      case 'PRESENTER_SCROLL': {
+        if (sender.role !== 'creator') return;
+        this.broadcastAdmitted(
+          {
+            type: 'PRESENTER_SCROLLED',
+            panelId: msg.panelId,
+            docId: msg.docId,
+            scrollRatioY: msg.scrollRatioY,
+            scrollRatioX: msg.scrollRatioX,
+          },
+          sender.id
+        );
+        break;
+      }
       case 'VIDEO_SYNC': {
         if (sender.role !== 'creator') return;
         this.broadcastAdmitted(

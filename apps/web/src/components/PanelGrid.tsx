@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { Maximize2, Minimize2, ChevronLeft, ChevronRight } from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
@@ -5,7 +6,8 @@ import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
 import ImageSurface from '../engine/ImageSurface';
 import PdfSurface from '../engine/PdfSurface';
 import UniversalFileSurface from '../engine/UniversalFileSurface';
-import type { DocContentEdit, RoomDocument } from '../store/useRoomStore';
+import { useSmoothScrollSync } from '../hooks/useSmoothScrollSync';
+import type { DocContentEdit, PresenterScrollState, RoomDocument } from '../store/useRoomStore';
 
 interface PanelGridProps {
   roomId: string;
@@ -13,6 +15,8 @@ interface PanelGridProps {
   panels: PanelConfig[];
   documents: RoomDocument[];
   docEdits?: Record<string, DocContentEdit>;
+  presenterScrolls?: Record<string, PresenterScrollState>;
+  followPresenter?: boolean;
   remoteCursors?: RemoteCursorState[];
   isCreator: boolean;
   canEdit: boolean;
@@ -41,7 +45,53 @@ interface PanelGridProps {
     docId: string,
     edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }
   ) => void;
+  onPresenterScroll?: (
+    panelId: string,
+    docId: string,
+    scrollRatioY: number,
+    scrollRatioX: number
+  ) => void;
   renderMediaPanel?: (panel: PanelConfig, doc: RoomDocument) => React.ReactNode;
+}
+
+function PanelBodyScrollContainer({
+  panelId,
+  docId,
+  isCreator,
+  followPresenter,
+  syncedScroll,
+  onPresenterScroll,
+  children,
+}: {
+  panelId: string;
+  docId: string;
+  isCreator: boolean;
+  followPresenter: boolean;
+  syncedScroll?: PresenterScrollState;
+  onPresenterScroll?: (
+    panelId: string,
+    docId: string,
+    scrollRatioY: number,
+    scrollRatioX: number
+  ) => void;
+  children: React.ReactNode;
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+  useSmoothScrollSync({
+    containerRef: bodyRef,
+    isCreator,
+    followPresenter,
+    syncedScroll: syncedScroll && syncedScroll.docId === docId ? syncedScroll : undefined,
+    onSendScroll: onPresenterScroll
+      ? (ratioY, ratioX) => onPresenterScroll(panelId, docId, ratioY, ratioX)
+      : undefined,
+  });
+
+  return (
+    <div ref={bodyRef} className="relative flex-1 overflow-auto bg-white">
+      {children}
+    </div>
+  );
 }
 
 export default function PanelGrid({
@@ -50,6 +100,8 @@ export default function PanelGrid({
   panels,
   documents,
   docEdits = {},
+  presenterScrolls = {},
+  followPresenter = true,
   remoteCursors = [],
   isCreator,
   canEdit,
@@ -62,6 +114,7 @@ export default function PanelGrid({
   onCursorMove,
   onAskPin,
   onSyncDocEdit,
+  onPresenterScroll,
   renderMediaPanel,
 }: PanelGridProps) {
   const visiblePanels = focusedPanelId
@@ -142,7 +195,14 @@ export default function PanelGrid({
             </div>
 
             {/* Panel Body */}
-            <div className="relative flex-1 overflow-auto bg-white">
+            <PanelBodyScrollContainer
+              panelId={panel.panelId}
+              docId={doc.id}
+              isCreator={isCreator}
+              followPresenter={followPresenter}
+              syncedScroll={presenterScrolls[panel.panelId]}
+              onPresenterScroll={onPresenterScroll}
+            >
               {isMediaViewOnly && renderMediaPanel ? (
                 renderMediaPanel(panel, doc)
               ) : doc.kind === 'other' && doc.r2_key ? (
@@ -150,6 +210,19 @@ export default function PanelGrid({
                   url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                   filename={doc.title}
                   pageNumber={panel.page}
+                  isCreator={isCreator}
+                  followPresenter={followPresenter}
+                  syncedScroll={
+                    presenterScrolls[`${panel.panelId}:inner`]?.docId === doc.id
+                      ? presenterScrolls[`${panel.panelId}:inner`]
+                      : undefined
+                  }
+                  onSendScroll={
+                    isCreator && onPresenterScroll
+                      ? (ratioY, ratioX) =>
+                          onPresenterScroll(`${panel.panelId}:inner`, doc.id, ratioY, ratioX)
+                      : undefined
+                  }
                   syncedEdit={docEdits[doc.id]}
                   onSyncEdit={
                     canEdit && onSyncDocEdit
@@ -193,7 +266,7 @@ export default function PanelGrid({
                   </div>
                 </>
               )}
-            </div>
+            </PanelBodyScrollContainer>
           </div>
         );
       })}

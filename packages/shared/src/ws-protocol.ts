@@ -69,6 +69,13 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     page: z.number().int().min(1),
   }),
   z.object({
+    type: z.literal('PRESENTER_SCROLL'),
+    panelId: z.string().min(1),
+    docId: z.string().min(1),
+    scrollRatioY: z.number().min(0).max(1),
+    scrollRatioX: z.number().min(0).max(1),
+  }),
+  z.object({
     type: z.literal('VIDEO_SYNC'),
     docId: z.string().min(1),
     isPlaying: z.boolean(),

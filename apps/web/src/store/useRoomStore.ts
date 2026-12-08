@@ -82,6 +82,13 @@ export interface DocContentEdit {
   updatedAt: number;
 }
 
+export interface PresenterScrollState {
+  docId: string;
+  scrollRatioY: number;
+  scrollRatioX: number;
+  updatedAt: number;
+}
+
 interface RoomStoreState {
   tool: DrawingTool;
   color: string;
@@ -96,6 +103,7 @@ interface RoomStoreState {
   presenterPage: number;
   presenterPanelCount: number;
   presenterPanels: PanelConfig[];
+  presenterScrolls: Record<string, PresenterScrollState>;
   me: RoomParticipant | null;
   participants: RoomParticipant[];
   documents: RoomDocument[];
@@ -128,6 +136,7 @@ interface RoomStoreState {
   setLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   applyPresenterLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   applyPresenterNavigate: (docId: string, page: number) => void;
+  setPresenterScroll: (panelId: string, scroll: PresenterScrollState) => void;
   addQuestion: (q: RoomQuestion) => void;
   addReply: (r: RoomReply) => void;
   updateQuestionSupport: (questionId: string, count: number) => void;
@@ -148,6 +157,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   presenterPage: 1,
   presenterPanelCount: 1,
   presenterPanels: [{ panelId: 'p1', docId: 'wb-default', page: 1, videoTime: 0, isPlaying: false }],
+  presenterScrolls: {},
   me: null,
   participants: [],
   documents: [],
@@ -351,6 +361,11 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         panels: state.panels.map((p, i) => (i === 0 ? { ...p, docId, page } : p)),
       };
     }),
+
+  setPresenterScroll: (panelId, scroll) =>
+    set((state) => ({
+      presenterScrolls: { ...state.presenterScrolls, [panelId]: scroll },
+    })),
 
   addQuestion: (q) =>
     set((state) => ({

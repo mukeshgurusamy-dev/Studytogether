@@ -40,6 +40,7 @@ import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/reco
 import ScreenShareSurface from '../engine/ScreenShareSurface';
 import UniversalFileSurface from '../engine/UniversalFileSurface';
 import VideoSurface from '../engine/VideoSurface';
+import { useSmoothScrollSync } from '../hooks/useSmoothScrollSync';
 import {
   deletePrivateFile,
   enqueuePendingDraft,
@@ -59,6 +60,7 @@ export default function RoomPage() {
   const { roomId = '' } = useParams();
   const navigate = useNavigate();
   const wsRef = useRef<WebSocket | null>(null);
+  const mainScrollRef = useRef<HTMLElement>(null);
 
   const store = useRoomStore();
   const [drawerTab, setDrawerTab] = useState<'qa' | 'participants' | 'notes' | null>(() =>
@@ -247,6 +249,14 @@ export default function RoomPage() {
           }
           case 'PRESENTER_NAVIGATED':
             s.applyPresenterNavigate(msg.presenter.docId, msg.presenter.page);
+            break;
+          case 'PRESENTER_SCROLLED':
+            s.setPresenterScroll(msg.panelId, {
+              docId: msg.docId,
+              scrollRatioY: msg.scrollRatioY,
+              scrollRatioX: msg.scrollRatioX,
+              updatedAt: Date.now(),
+            });
             break;
           case 'LAYOUT_UPDATED':
             s.applyPresenterLayout(msg.layout);
@@ -764,6 +774,23 @@ export default function RoomPage() {
     }
   };
 
+  useSmoothScrollSync({
+    containerRef: mainScrollRef,
+    isCreator,
+    followPresenter: store.followPresenter,
+    syncedScroll: store.presenterScrolls['main'],
+    onSendScroll: isCreator
+      ? (scrollRatioY, scrollRatioX) =>
+          sendWs({
+            type: 'PRESENTER_SCROLL',
+            panelId: 'main',
+            docId: activeDoc.id,
+            scrollRatioY,
+            scrollRatioX,
+          })
+      : undefined,
+  });
+
   const waitingParticipants = store.participants.filter((p) => p.status === 'waiting');
   const admittedParticipants = store.participants.filter((p) => p.status === 'admitted');
   const filteredQuestions = store.questions.filter((q) => {
@@ -1154,7 +1181,7 @@ export default function RoomPage() {
 
       {/* Main Workspace + Collapsible Side Drawer */}
       <div className="flex flex-1 overflow-hidden">
-        <main className="relative flex-1 overflow-auto p-3 sm:p-5">
+        <main ref={mainScrollRef} className="relative flex-1 overflow-auto p-3 sm:p-5">
           {/* Compact Editing Toolbar (scrollable on small phones, crisp on desktop/4K) */}
           {canEdit && (
             <div className="no-scrollbar mb-3 flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs sm:inline-flex">
@@ -1228,6 +1255,8 @@ export default function RoomPage() {
               panels={store.panels}
               documents={store.documents}
               docEdits={store.docEdits}
+              presenterScrolls={store.presenterScrolls}
+              followPresenter={store.followPresenter}
               remoteCursors={Object.values(remoteCursors)}
               isCreator={isCreator}
               canEdit={canEdit}
@@ -1251,6 +1280,15 @@ export default function RoomPage() {
                 store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
                 sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
               }}
+              onPresenterScroll={(panelId, docId, scrollRatioY, scrollRatioX) =>
+                sendWs({
+                  type: 'PRESENTER_SCROLL',
+                  panelId,
+                  docId,
+                  scrollRatioY,
+                  scrollRatioX,
+                })
+              }
               renderMediaPanel={(_panel, doc) =>
                 doc.kind === 'video' && doc.r2_key ? (
                   <VideoSurface
