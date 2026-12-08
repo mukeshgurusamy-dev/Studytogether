@@ -294,7 +294,7 @@ export default function AnnotationCanvas({
       const now = performance.now();
       const pt = normalize(e.clientX, e.clientY, e.pressure);
 
-      if (now - lastCursorSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+      if ((canEdit || tool === 'laser') && now - lastCursorSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
         lastCursorSentRef.current = now;
         onCursorMove(pt[0], pt[1], tool === 'laser');
       }

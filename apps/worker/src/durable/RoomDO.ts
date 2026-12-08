@@ -624,6 +624,7 @@ export class RoomDO extends DurableObject<Env> {
         break;
       }
       case 'CURSOR_MOVE': {
+        if (!sender.can_edit && !msg.isLaser) return;
         this.broadcastAdmitted(
           {
             type: 'CURSOR_BROADCAST',
