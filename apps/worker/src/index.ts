@@ -29,6 +29,15 @@ export { RoomDO };
 
 const app = new Hono<{ Bindings: Env }>();
 
+const ALLOWED_UPLOAD_KINDS = new Set([
+  'pdf',
+  'image',
+  'video',
+  'other',
+  'attachment',
+  'recording_chunk',
+]);
+
 function getJwtSecret(env: Env): string {
   return env.JWT_SECRET ?? 'dev-only-change-in-production-studytogether';
 }
@@ -314,6 +323,9 @@ const routes = app
     const participant = auth.participant;
 
     const kind = c.req.query('kind') ?? 'pdf';
+    if (!ALLOWED_UPLOAD_KINDS.has(kind)) {
+      return c.json({ error: 'Invalid upload kind' }, 400);
+    }
     const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
     const statusRow = await stub.getParticipantStatus(participant.sub);
     if (!statusRow || statusRow.status !== 'admitted') {
