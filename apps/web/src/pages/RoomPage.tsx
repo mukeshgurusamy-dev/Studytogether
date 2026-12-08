@@ -913,21 +913,15 @@ export default function RoomPage() {
             >
               <StickyNote className="h-3.5 w-3.5" /> My Notes
             </button>
-            <button
-              onClick={() => store.setFollowPresenter(!store.followPresenter)}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium ${
-                store.followPresenter ? 'bg-[#EFF6FF] text-[#2563EB]' : 'hover:bg-[#F1EFEA]'
-              }`}
-            >
-              <Radio className="h-3.5 w-3.5" /> {store.followPresenter ? 'Following' : 'Free View'}
-            </button>
-            <button
-              onClick={handleSaveBookmark}
-              title="Save this moment"
-              className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium hover:bg-[#F1EFEA]"
-            >
-              <Bookmark className="h-3.5 w-3.5" /> Save moment
-            </button>
+            {!store.followPresenter && (
+              <button
+                onClick={() => store.setFollowPresenter(true)}
+                title="Jump back to presenter's live page"
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-3 py-1.5 text-xs font-medium text-[#2563EB]"
+              >
+                <Radio className="h-3.5 w-3.5" /> Back to Live
+              </button>
+            )}
             {!canEdit && !isCreator && (
               <button
                 onClick={() => {
@@ -940,26 +934,11 @@ export default function RoomPage() {
               </button>
             )}
             <button
-              onClick={() => {
-                const inQueue = speakingQueue.some(
-                  (q) => q.participantId === store.me?.id && !q.skipped
-                );
-                sendWs({ type: inQueue ? 'VOICE_QUEUE_LEAVE' : 'VOICE_QUEUE_JOIN' });
-              }}
-              className={`inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium ${
-                speakingQueue.some((q) => q.participantId === store.me?.id && !q.skipped)
-                  ? 'bg-[#EFF6FF] text-[#2563EB]'
-                  : 'hover:bg-[#F1EFEA]'
-              }`}
-            >
-              <Hand className="h-3.5 w-3.5" /> Hand
-            </button>
-            <button
               onClick={() => sendWs({ type: 'SLOW_DOWN' })}
-              title="Signal anonymously to slow down"
+              title="Anonymously signal the host that you need more time"
               className="inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium text-[#B45309] hover:bg-[#FFFBEB]"
             >
-              Slow down
+              Need more time
             </button>
             <button
               onClick={() => navigate(`/export/${roomId}`)}
@@ -1181,8 +1160,14 @@ export default function RoomPage() {
               <div className="flex flex-1 flex-col p-3">
                 <div className="flex items-center justify-between text-xs text-[#52525B] mb-2">
                   <span>Private to you ({activeDoc.title})</span>
-                  <span>{noteStatus}</span>
+                  <button
+                    onClick={handleSaveBookmark}
+                    className="inline-flex items-center gap-1 rounded border border-[#E2DFD7] px-2 py-0.5 font-medium text-[#18181B] hover:bg-[#F1EFEA]"
+                  >
+                    <Bookmark className="h-3 w-3" /> Bookmark page
+                  </button>
                 </div>
+                <p className="mb-2 text-[11px] text-[#52525B]">{noteStatus}</p>
                 <textarea
                   value={myNoteText}
                   onChange={(e) => handleSaveNote(e.target.value)}
@@ -1215,6 +1200,24 @@ export default function RoomPage() {
 
             {drawerTab === 'participants' && (
               <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+                <button
+                  onClick={() => {
+                    const inQueue = speakingQueue.some(
+                      (q) => q.participantId === store.me?.id && !q.skipped
+                    );
+                    sendWs({ type: inQueue ? 'VOICE_QUEUE_LEAVE' : 'VOICE_QUEUE_JOIN' });
+                  }}
+                  className={`flex w-full items-center justify-center gap-1.5 rounded-md border py-2 font-medium ${
+                    speakingQueue.some((q) => q.participantId === store.me?.id && !q.skipped)
+                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                      : 'border-[#E2DFD7] bg-[#F8F7F4] text-[#18181B] hover:bg-[#F1EFEA]'
+                  }`}
+                >
+                  <Hand className="h-3.5 w-3.5" />
+                  {speakingQueue.some((q) => q.participantId === store.me?.id && !q.skipped)
+                    ? 'Lower Hand'
+                    : 'Raise Hand (Join Speaking Queue)'}
+                </button>
                 {isCreator && waitingParticipants.length > 0 && (
                   <div className="space-y-2 rounded-lg border border-[#2563EB]/30 bg-[#EFF6FF] p-2.5">
                     <p className="font-semibold text-[#2563EB]">Waiting Room</p>
