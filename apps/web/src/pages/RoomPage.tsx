@@ -15,6 +15,7 @@ import {
   HelpCircle,
   Highlighter,
   Image as ImageIcon,
+  KeyRound,
   LayoutGrid,
   Lock,
   LogOut,
@@ -44,6 +45,7 @@ import {
 import { ROOM_LIMITS, type PanelConfig } from '@studytogether/shared';
 import AttachmentPreview from '../components/AttachmentPreview';
 import ConceptPollPanel, { type ConceptPollItem } from '../components/ConceptPollPanel';
+import CreatorInviteCard from '../components/CreatorInviteCard';
 import FocusPomodoroBar, { formatTimerClock, type SyncedTimerState } from '../components/FocusPomodoroBar';
 import NotificationToasts, { playNotificationChime, type RoomToast } from '../components/NotificationToasts';
 import PanelGrid from '../components/PanelGrid';
@@ -148,6 +150,8 @@ export default function RoomPage() {
   const [showAddMenu, setShowAddMenu] = useState(false);
   const [showHostMenu, setShowHostMenu] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
+  const [showInviteMenu, setShowInviteMenu] = useState(false);
+  const [roomTitle, setRoomTitle] = useState('');
   const [focusNoise, setFocusNoise] = useState<FocusNoiseKind>('off');
   const [timerState, setTimerState] = useState<SyncedTimerState>({
     mode: 'focus',
@@ -246,6 +250,9 @@ export default function RoomPage() {
               wasDisconnectedRef.current = false;
             }
             s.hydrateRoomState(msg.state);
+            if (typeof msg.state.title === 'string') {
+              setRoomTitle(msg.state.title);
+            }
             setIsScreenShareActive(Boolean(msg.state.screenShare?.active));
             if (msg.state.timer) {
               setTimerState(msg.state.timer);
@@ -1423,6 +1430,7 @@ export default function RoomPage() {
                   setShowTimerMenu((v) => !v);
                   setShowHostMenu(false);
                   setShowAddMenu(false);
+                  setShowInviteMenu(false);
                 }}
                 title="Shared Pomodoro timer, focus noise & personal goals"
                 className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-medium ${
@@ -1494,6 +1502,36 @@ export default function RoomPage() {
             >
               {notifMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
             </button>
+
+            {isCreator && (
+              <div className="relative">
+                <button
+                  onClick={() => {
+                    setShowInviteMenu((v) => !v);
+                    setShowTimerMenu(false);
+                    setShowHostMenu(false);
+                    setShowAddMenu(false);
+                  }}
+                  title="Class join link & 6-character password"
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-semibold transition ${
+                    showInviteMenu
+                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                      : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+                  }`}
+                >
+                  <KeyRound className="h-3.5 w-3.5 text-[#2563EB]" />
+                  <span className="hidden sm:inline">Invite</span>
+                </button>
+                {showInviteMenu && (
+                  <CreatorInviteCard
+                    roomId={roomId}
+                    roomTitle={roomTitle || undefined}
+                    variant="popover"
+                    onClose={() => setShowInviteMenu(false)}
+                  />
+                )}
+              </div>
+            )}
 
             <button
               onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
@@ -2414,6 +2452,13 @@ export default function RoomPage() {
 
             {drawerTab === 'participants' && (
               <div className="flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+                {isCreator && (
+                  <CreatorInviteCard
+                    roomId={roomId}
+                    roomTitle={roomTitle || undefined}
+                    variant="panel"
+                  />
+                )}
                 {isCreator && (
                   <label className="flex items-center justify-between rounded-md border border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-2 font-medium">
                     <span>Auto-admit anyone with password</span>

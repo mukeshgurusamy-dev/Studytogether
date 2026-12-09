@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BrainCircuit, Copy, Check, LogIn, Plus, UserPlus } from 'lucide-react';
 import { api } from '../lib/api';
+import { saveCreatorRoomPasscode } from '../components/CreatorInviteCard';
 import { getAllFlashcards, type FlashcardRecord } from '../lib/offline-db';
 
 const FlashcardReviewModal = lazy(() => import('../components/FlashcardReviewModal'));
@@ -77,6 +78,7 @@ export default function HubPage() {
     });
     if (res.ok) {
       const data = await res.json();
+      saveCreatorRoomPasscode(data.roomId, data.passcode);
       setCreatedRoom({ roomId: data.roomId, title: data.title, passcode: data.passcode });
     }
   };
