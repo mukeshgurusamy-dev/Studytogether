@@ -247,6 +247,7 @@ const routes = app
       creatorId: creator.sub,
       creatorName: creator.displayName,
       defaultCanEdit,
+      passcode,
     });
 
     const participantToken = await signJwt(
@@ -339,6 +340,34 @@ const routes = app
     const statusRow = await stub.getParticipantStatus(auth.participant.sub);
     if (!statusRow) return c.json({ error: 'Not found' }, 404);
     return c.json({ status: statusRow.status, role: statusRow.role, canEdit: Boolean(statusRow.can_edit) });
+  })
+
+  .post('/api/rooms/:roomId/passcode', async (c) => {
+    const roomId = c.req.param('roomId');
+    const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+    if (!auth.ok) return auth.res;
+    if (auth.participant.role !== 'creator') {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const db = drizzle(c.env.DB);
+    const rows = await db.select().from(rooms).where(eq(rooms.id, roomId));
+    if (rows.length === 0) return c.json({ error: 'Room not found' }, 404);
+    if (rows[0].creatorId !== auth.participant.sub) {
+      return c.json({ error: 'Forbidden' }, 403);
+    }
+
+    const passcode = generateRoomPasscode();
+    const { hash, salt } = await hashSecret(passcode);
+    await db
+      .update(rooms)
+      .set({ passcodeHash: hash, passcodeSalt: salt })
+      .where(eq(rooms.id, roomId));
+
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    await stub.setPasscode(passcode);
+
+    return c.json({ passcode });
   })
 
   // --- Direct R2 Media Upload & Download (Authorized) ---

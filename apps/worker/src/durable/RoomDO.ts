@@ -205,12 +205,16 @@ export class RoomDO extends DurableObject<Env> {
     creatorId: string;
     creatorName: string;
     defaultCanEdit: boolean;
+    passcode?: string;
   }) {
     this.setMeta('roomId', params.roomId);
     this.setMeta('title', params.title);
     this.setMeta('creatorId', params.creatorId);
     this.setMeta('defaultCanEdit', params.defaultCanEdit ? '1' : '0');
     this.setMeta('status', 'active');
+    if (params.passcode) {
+      this.setMeta('passcode', params.passcode);
+    }
 
     const now = Date.now();
     this.sql.exec(
@@ -300,6 +304,10 @@ export class RoomDO extends DurableObject<Env> {
     }
 
     return { ok: true as const, status: initialStatus, canEdit: defaultCanEdit };
+  }
+
+  async setPasscode(passcode: string) {
+    this.setMeta('passcode', passcode);
   }
 
   async getParticipantStatus(participantId: string) {
@@ -541,10 +549,13 @@ export class RoomDO extends DurableObject<Env> {
       }
     }
 
+    const isCreatorViewer = viewerId === this.getMeta('creatorId');
+
     return {
       roomId: this.getMeta('roomId'),
       title: this.getMeta('title'),
       status: this.getMeta('status'),
+      ...(isCreatorViewer ? { passcode: this.getMeta('passcode') ?? '' } : {}),
       me: participants.find((p) => p.id === viewerId) ?? null,
       participants,
       documents,

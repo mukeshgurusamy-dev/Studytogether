@@ -152,6 +152,7 @@ export default function RoomPage() {
   const [showTimerMenu, setShowTimerMenu] = useState(false);
   const [showInviteMenu, setShowInviteMenu] = useState(false);
   const [roomTitle, setRoomTitle] = useState('');
+  const [roomPasscode, setRoomPasscode] = useState('');
   const [focusNoise, setFocusNoise] = useState<FocusNoiseKind>('off');
   const [timerState, setTimerState] = useState<SyncedTimerState>({
     mode: 'focus',
@@ -252,6 +253,9 @@ export default function RoomPage() {
             s.hydrateRoomState(msg.state);
             if (typeof msg.state.title === 'string') {
               setRoomTitle(msg.state.title);
+            }
+            if (typeof msg.state.passcode === 'string') {
+              setRoomPasscode(msg.state.passcode);
             }
             setIsScreenShareActive(Boolean(msg.state.screenShare?.active));
             if (msg.state.timer) {
@@ -1526,6 +1530,8 @@ export default function RoomPage() {
                   <CreatorInviteCard
                     roomId={roomId}
                     roomTitle={roomTitle || undefined}
+                    passcode={roomPasscode}
+                    onPasscodeGenerated={setRoomPasscode}
                     variant="popover"
                     onClose={() => setShowInviteMenu(false)}
                   />
@@ -2456,6 +2462,8 @@ export default function RoomPage() {
                   <CreatorInviteCard
                     roomId={roomId}
                     roomTitle={roomTitle || undefined}
+                    passcode={roomPasscode}
+                    onPasscodeGenerated={setRoomPasscode}
                     variant="panel"
                   />
                 )}

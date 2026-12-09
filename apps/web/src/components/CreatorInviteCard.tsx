@@ -1,29 +1,22 @@
 import { useState } from 'react';
-import { Check, Copy, Eye, EyeOff, KeyRound, Link2, Sparkles, X } from 'lucide-react';
-
-const PASSCODE_STORAGE_PREFIX = 'st_creator_room_pass_';
-
-export function saveCreatorRoomPasscode(roomId: string, passcode: string): void {
-  if (!roomId || !passcode) return;
-  try {
-    localStorage.setItem(`${PASSCODE_STORAGE_PREFIX}${roomId}`, passcode);
-  } catch {
-    // Ignore storage quota / private-browsing errors
-  }
-}
-
-export function getCreatorRoomPasscode(roomId: string): string {
-  if (!roomId) return '';
-  try {
-    return localStorage.getItem(`${PASSCODE_STORAGE_PREFIX}${roomId}`) ?? '';
-  } catch {
-    return '';
-  }
-}
+import {
+  Check,
+  Copy,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link2,
+  Lock,
+  Share2,
+  Sparkles,
+  X,
+} from 'lucide-react';
 
 interface CreatorInviteCardProps {
   roomId: string;
   roomTitle?: string;
+  passcode: string;
+  onPasscodeGenerated?: (passcode: string) => void;
   variant?: 'popover' | 'panel';
   onClose?: () => void;
 }
@@ -31,15 +24,17 @@ interface CreatorInviteCardProps {
 export default function CreatorInviteCard({
   roomId,
   roomTitle,
+  passcode,
+  onPasscodeGenerated,
   variant = 'panel',
   onClose,
 }: CreatorInviteCardProps) {
   const joinUrl = `${window.location.origin}/join/${roomId}`;
-  const [passcode, setPasscode] = useState<string>(() => getCreatorRoomPasscode(roomId));
-  const [draftPass, setDraftPass] = useState('');
-  const [editingPass, setEditingPass] = useState(false);
   const [showPasscode, setShowPasscode] = useState(true);
   const [copied, setCopied] = useState<'link' | 'pass' | 'all' | null>(null);
+  const [generating, setGenerating] = useState(false);
+  const [genError, setGenError] = useState<string | null>(null);
+  const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const handleCopy = async (text: string, which: 'link' | 'pass' | 'all') => {
     try {
@@ -53,19 +48,45 @@ export default function CreatorInviteCard({
     }
   };
 
-  const handleSaveManualPass = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = draftPass.trim();
-    if (trimmed.length !== 6) return;
-    saveCreatorRoomPasscode(roomId, trimmed);
-    setPasscode(trimmed);
-    setDraftPass('');
-    setEditingPass(false);
+  const handleGenerateForLegacyRoom = async () => {
+    if (generating) return;
+    setGenerating(true);
+    setGenError(null);
+    try {
+      const res = await fetch(`/api/rooms/${roomId}/passcode`, {
+        method: 'POST',
+        credentials: 'include',
+      });
+      if (!res.ok) {
+        setGenError('Could not load class password.');
+        return;
+      }
+      const data = (await res.json()) as { passcode?: string };
+      if (data.passcode) {
+        onPasscodeGenerated?.(data.passcode);
+      }
+    } catch {
+      setGenError('Network error while generating password.');
+    } finally {
+      setGenerating(false);
+    }
   };
 
   const fullInviteText = passcode
     ? `Join "${roomTitle || 'StudyTogether Classroom'}" on StudyTogether\nLink: ${joinUrl}\nPassword: ${passcode}`
     : `Join "${roomTitle || 'StudyTogether Classroom'}" on StudyTogether\nLink: ${joinUrl}`;
+
+  const handleNativeShare = async () => {
+    try {
+      await navigator.share({
+        title: roomTitle || 'StudyTogether Classroom',
+        text: fullInviteText,
+        url: joinUrl,
+      });
+    } catch {
+      // User dismissed share sheet
+    }
+  };
 
   const containerClass =
     variant === 'popover'
@@ -76,7 +97,7 @@ export default function CreatorInviteCard({
     <div className={containerClass}>
       {/* Stylish Studio Ink Header */}
       <div className="flex items-center justify-between bg-gradient-to-r from-[#18181B] via-[#1E293B] to-[#1D4ED8] px-3.5 py-2.5 text-white">
-        <div className="flex items-center gap-2 min-w-0">
+        <div className="flex min-w-0 items-center gap-2">
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/15 backdrop-blur-xs">
             <KeyRound className="h-3.5 w-3.5 text-blue-200" />
           </span>
@@ -91,7 +112,7 @@ export default function CreatorInviteCard({
           <button
             onClick={onClose}
             title="Close"
-            className="rounded-md p-1 text-white/75 hover:bg-white/15 hover:text-white"
+            className="cursor-pointer rounded-md p-1 text-white/75 hover:bg-white/15 hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -120,19 +141,19 @@ export default function CreatorInviteCard({
               {copied === 'link' ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <p className="font-mono-code truncate rounded bg-[#F8F7F4] px-2 py-1 text-[11px] text-[#18181B]">
+          <p className="font-mono-code select-all truncate rounded bg-[#F8F7F4] px-2 py-1 text-[11px] text-[#18181B]">
             {joinUrl}
           </p>
         </div>
 
-        {/* Room Password */}
+        {/* Fixed Read-Only Room Password */}
         <div className="rounded-lg border border-[#E2DFD7] bg-white p-2.5">
           <div className="mb-1 flex items-center justify-between">
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#71717A]">
-              <KeyRound className="h-3 w-3 text-[#2563EB]" />
-              6-Char Password
+              <Lock className="h-3 w-3 text-[#2563EB]" />
+              Room Password
             </span>
-            {passcode && !editingPass && (
+            {passcode && (
               <div className="flex items-center gap-1">
                 <button
                   type="button"
@@ -158,65 +179,62 @@ export default function CreatorInviteCard({
             )}
           </div>
 
-          {passcode && !editingPass ? (
-            <div className="flex items-center justify-between rounded bg-[#EFF6FF]/70 px-2.5 py-1.5 border border-[#2563EB]/15">
-              <span className="font-mono-code text-sm font-bold tracking-[0.26em] text-[#18181B]">
+          {passcode ? (
+            <div className="flex items-center justify-between rounded border border-[#2563EB]/15 bg-[#EFF6FF]/70 px-2.5 py-1.5">
+              <span className="font-mono-code select-all text-sm font-bold tracking-[0.26em] text-[#18181B]">
                 {showPasscode ? passcode : '••••••'}
               </span>
-              <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#2563EB] border border-[#2563EB]/20">
-                Case-sensitive
+              <span className="rounded border border-[#2563EB]/20 bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#2563EB]">
+                Fixed · Case-sensitive
               </span>
             </div>
           ) : (
-            <form onSubmit={handleSaveManualPass} className="flex items-center gap-1.5">
-              <input
-                value={draftPass}
-                onChange={(e) => setDraftPass(e.target.value)}
-                maxLength={6}
-                minLength={6}
-                required
-                placeholder="Save 6-char key"
-                className="font-mono-code min-w-0 flex-1 rounded border border-[#E2DFD7] bg-[#F8F7F4] px-2 py-1 text-xs tracking-widest focus:border-[#2563EB] focus:bg-white focus:outline-none"
-              />
+            <div className="space-y-1.5">
               <button
-                type="submit"
-                className="cursor-pointer rounded bg-[#18181B] px-2 py-1 text-[10px] font-semibold text-white hover:bg-[#27272A]"
+                type="button"
+                disabled={generating}
+                onClick={() => void handleGenerateForLegacyRoom()}
+                className="w-full cursor-pointer rounded-md border border-[#2563EB]/30 bg-[#EFF6FF] px-2.5 py-1.5 text-[11px] font-semibold text-[#2563EB] hover:bg-blue-100 disabled:opacity-50"
               >
-                Save
+                {generating ? 'Issuing class password…' : 'Issue server password for this room'}
               </button>
-              {editingPass && (
-                <button
-                  type="button"
-                  onClick={() => setEditingPass(false)}
-                  className="cursor-pointer rounded border border-[#E2DFD7] px-1.5 py-1 text-[10px] text-[#52525B]"
-                >
-                  Cancel
-                </button>
-              )}
-            </form>
+              {genError && <p className="text-[10px] text-[#B91C1C]">{genError}</p>}
+            </div>
           )}
         </div>
 
-        {/* One-Click Full Invite Copy */}
-        <button
-          type="button"
-          onClick={() => void handleCopy(fullInviteText, 'all')}
-          className={`flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-            copied === 'all'
-              ? 'bg-emerald-600 text-white'
-              : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
-          }`}
-        >
-          {copied === 'all' ? (
-            <>
-              <Check className="h-3.5 w-3.5" /> Copied Link &amp; Password!
-            </>
-          ) : (
-            <>
-              <Sparkles className="h-3.5 w-3.5" /> Copy Full Class Invite
-            </>
+        {/* One-Click Share & Copy Full Invite */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleCopy(fullInviteText, 'all')}
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+              copied === 'all'
+                ? 'bg-emerald-600 text-white'
+                : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+            }`}
+          >
+            {copied === 'all' ? (
+              <>
+                <Check className="h-3.5 w-3.5" /> Copied Invite!
+              </>
+            ) : (
+              <>
+                <Sparkles className="h-3.5 w-3.5" /> Copy Full Invite
+              </>
+            )}
+          </button>
+          {canNativeShare && (
+            <button
+              type="button"
+              onClick={() => void handleNativeShare()}
+              title="Share link & password"
+              className="inline-flex cursor-pointer items-center justify-center rounded-lg border border-[#E2DFD7] bg-white px-2.5 py-2 text-[#18181B] hover:bg-[#F1EFEA]"
+            >
+              <Share2 className="h-3.5 w-3.5" />
+            </button>
           )}
-        </button>
+        </div>
       </div>
     </div>
   );
