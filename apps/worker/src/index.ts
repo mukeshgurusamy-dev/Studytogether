@@ -331,6 +331,16 @@ const routes = app
     return c.json({ participantId, status: result.status });
   })
 
+  .get('/api/rooms/:roomId/status', async (c) => {
+    const roomId = c.req.param('roomId');
+    const auth = await verifyRoomParticipant(getCookie(c, `st_room_${roomId}`), roomId, c.env);
+    if (!auth.ok) return auth.res;
+    const stub = c.env.ROOM_DO.get(c.env.ROOM_DO.idFromName(roomId));
+    const statusRow = await stub.getParticipantStatus(auth.participant.sub);
+    if (!statusRow) return c.json({ error: 'Not found' }, 404);
+    return c.json({ status: statusRow.status, role: statusRow.role, canEdit: Boolean(statusRow.can_edit) });
+  })
+
   // --- Direct R2 Media Upload & Download (Authorized) ---
   .put('/api/rooms/:roomId/media', async (c) => {
     const roomId = c.req.param('roomId');

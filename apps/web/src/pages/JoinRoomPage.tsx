@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Clock, Lock, ShieldAlert } from 'lucide-react';
 import { api } from '../lib/api';
@@ -16,17 +16,6 @@ export default function JoinRoomPage() {
   const [passcode, setPasscode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
-  const reconnectTimerRef = useRef<number | undefined>(undefined);
-  const unmountedRef = useRef(false);
-
-  useEffect(() => {
-    return () => {
-      unmountedRef.current = true;
-      if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
-      wsRef.current?.close();
-    };
-  }, []);
 
   useEffect(() => {
     api.api.rooms[':roomId'].$get({ param: { roomId } }).then(async (res: Response) => {
@@ -37,6 +26,76 @@ export default function JoinRoomPage() {
       }
     });
   }, [roomId]);
+
+  useEffect(() => {
+    if (!waiting || !roomId) return;
+    let cancelled = false;
+    let resolved = false;
+    let ws: WebSocket | null = null;
+    let reconnectTimer: number | undefined;
+
+    const connectWaitingWs = () => {
+      if (cancelled || resolved) return;
+      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(`${protocol}//${window.location.host}/ws/rooms/${roomId}`);
+      ws = socket;
+
+      socket.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.type === 'ROOM_STATE') {
+            resolved = true;
+            socket.close();
+            navigate(`/room/${roomId}`);
+          } else if (msg.type === 'ADMISSION_DECLINED') {
+            resolved = true;
+            socket.close();
+            setWaiting(false);
+            setError('The creator declined your entry request.');
+          }
+        } catch {
+          // ignore malformed frames
+        }
+      };
+
+      socket.onclose = () => {
+        if (!resolved && !cancelled) {
+          reconnectTimer = window.setTimeout(connectWaitingWs, 2000);
+        }
+      };
+    };
+
+    connectWaitingWs();
+
+    const pollTimer = window.setInterval(async () => {
+      if (cancelled || resolved) return;
+      try {
+        const res = await fetch(`/api/rooms/${roomId}/status`, { credentials: 'include' });
+        if (!res.ok) return;
+        const data = (await res.json()) as { status?: string };
+        if (cancelled || resolved) return;
+        if (data.status === 'admitted') {
+          resolved = true;
+          ws?.close();
+          navigate(`/room/${roomId}`);
+        } else if (data.status === 'declined' || data.status === 'removed') {
+          resolved = true;
+          ws?.close();
+          setWaiting(false);
+          setError('The creator declined your entry request.');
+        }
+      } catch {
+        // ignore transient network errors during poll
+      }
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      clearInterval(pollTimer);
+      ws?.close();
+    };
+  }, [waiting, roomId, navigate]);
 
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,34 +115,6 @@ export default function JoinRoomPage() {
     }
 
     setWaiting(true);
-    const connectWaitingWs = () => {
-      if (unmountedRef.current) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/rooms/${roomId}`);
-      wsRef.current = ws;
-      let resolved = false;
-
-      ws.onmessage = (ev) => {
-        const msg = JSON.parse(ev.data);
-        if (msg.type === 'ROOM_STATE') {
-          resolved = true;
-          ws.close();
-          navigate(`/room/${roomId}`);
-        } else if (msg.type === 'ADMISSION_DECLINED') {
-          resolved = true;
-          ws.close();
-          setWaiting(false);
-          setError('The creator declined your entry request.');
-        }
-      };
-
-      ws.onclose = () => {
-        if (!resolved && !unmountedRef.current) {
-          reconnectTimerRef.current = window.setTimeout(connectWaitingWs, 2000);
-        }
-      };
-    };
-    connectWaitingWs();
   };
 
   return (
