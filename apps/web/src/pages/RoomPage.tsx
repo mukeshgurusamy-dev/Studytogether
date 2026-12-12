@@ -1279,10 +1279,15 @@ export default function RoomPage() {
       p.panelId === panelId ? { ...p, docId, page } : p
     );
     store.setLayout({ panelCount: store.panelCount, panels: nextPanels });
-    store.setActiveView(docId, page);
+    const isPrimaryLiveGrid = panelId === 'p1';
+    if (isPrimaryLiveGrid || !isCreator) {
+      store.setActiveView(docId, page);
+    }
     if (isCreator) {
       sendWs({ type: 'LAYOUT_UPDATE', panelCount: store.panelCount, panels: nextPanels });
-      sendWs({ type: 'PRESENTER_NAVIGATE', docId, page });
+      if (isPrimaryLiveGrid) {
+        sendWs({ type: 'PRESENTER_NAVIGATE', docId, page });
+      }
     } else if (store.followPresenter) {
       store.setFollowPresenter(false);
     }
@@ -2170,6 +2175,8 @@ export default function RoomPage() {
                   sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
                 }}
                 onPresenterScroll={(panelId, docId, scrollRatioY, scrollRatioX, zoom) => {
+                  // Only 1st Grid (p1 / p1:inner) is the Shared Live Board broadcast to followers
+                  if (!panelId.startsWith('p1')) return;
                   store.setPresenterScroll(panelId, {
                     docId,
                     scrollRatioY,

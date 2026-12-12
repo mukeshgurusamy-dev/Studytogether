@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Maximize2, Minimize2, ChevronLeft, ChevronRight, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronLeft, ChevronRight, Radio, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
 import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
@@ -242,6 +242,7 @@ export default function PanelGrid({
         const doc = documents.find((d) => d.id === panel.docId) ?? documents[0];
         if (!doc) return null;
         const isMediaViewOnly = doc.kind === 'video';
+        const isPrimaryLiveGrid = panel.panelId === 'p1' || idx === 0;
         const isFocused = focusedPanelId === panel.panelId;
         // On mobile (<768px), enforce Single-Focus Stage to prevent split-attention overload
         const mobileVisibilityClass = !focusedPanelId && idx > 0 ? 'hidden md:flex' : 'flex';
@@ -256,7 +257,7 @@ export default function PanelGrid({
         const updatePanelZoom = (nextRaw: number) => {
           const clamped = Math.round(Math.min(3, Math.max(0.5, nextRaw)) * 100) / 100;
           setLocalZooms((prev) => ({ ...prev, [panel.panelId]: clamped }));
-          if (isCreator && onPresenterScroll) {
+          if (isCreator && isPrimaryLiveGrid && onPresenterScroll) {
             const prevRatioY = syncedPanelScroll?.docId === doc.id ? syncedPanelScroll.scrollRatioY : 0;
             const prevRatioX = syncedPanelScroll?.docId === doc.id ? syncedPanelScroll.scrollRatioX : 0;
             onPresenterScroll(panel.panelId, doc.id, prevRatioY, prevRatioX, clamped);
@@ -266,17 +267,56 @@ export default function PanelGrid({
         return (
           <div
             key={panel.panelId}
-            className={`${mobileVisibilityClass} h-full min-h-0 flex-col overflow-hidden rounded-xl border shadow-xs ${
-              isDark ? 'border-zinc-800 bg-[#141417] text-zinc-100' : 'border-[#E2DFD7] bg-white text-[#18181B]'
+            className={`${mobileVisibilityClass} h-full min-h-0 flex-col overflow-hidden rounded-xl border shadow-xs transition-shadow ${
+              isCreator && isPrimaryLiveGrid
+                ? isDark
+                  ? 'border-emerald-500/80 bg-[#141417] text-zinc-100 ring-2 ring-emerald-500/35'
+                  : 'border-emerald-600 bg-white text-[#18181B] ring-2 ring-emerald-500/25'
+                : isDark
+                ? 'border-zinc-800 bg-[#141417] text-zinc-100'
+                : 'border-[#E2DFD7] bg-white text-[#18181B]'
             }`}
           >
             {/* Panel Header */}
             <div
               className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
-                isDark ? 'border-zinc-800 bg-[#1B1B20]' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+                isCreator && isPrimaryLiveGrid
+                  ? isDark
+                    ? 'border-emerald-500/40 bg-emerald-950/45'
+                    : 'border-emerald-200 bg-emerald-50/75'
+                  : isDark
+                  ? 'border-zinc-800 bg-[#1B1B20]'
+                  : 'border-[#E2DFD7] bg-[#F8F7F4]'
               }`}
             >
               <div className="flex items-center gap-2 min-w-0">
+                {isCreator ? (
+                  isPrimaryLiveGrid ? (
+                    <span
+                      title="1st Grid is the Shared Live Board — every student & editor sees what is placed here"
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-xs"
+                    >
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-200" />
+                      1st Grid · Live Board
+                    </span>
+                  ) : (
+                    <span
+                      title="Reference grid — only visible on your creator workspace"
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        isDark
+                          ? 'border-zinc-700 bg-zinc-800 text-zinc-300'
+                          : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                      }`}
+                    >
+                      Grid {idx + 1} · Only You
+                    </span>
+                  )
+                ) : followPresenter ? (
+                  <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    <Radio className="h-2.5 w-2.5" />
+                    Shared Live Board
+                  </span>
+                ) : null}
                 {isCreator ? (
                   <select
                     value={doc.id}
@@ -360,6 +400,16 @@ export default function PanelGrid({
               </div>
 
               <div className="flex items-center gap-1">
+                {isCreator && !isPrimaryLiveGrid && (
+                  <button
+                    type="button"
+                    onClick={() => onChangePanelDoc('p1', doc.id, panel.page)}
+                    title="Send this file to 1st Grid (Shared Live Board)"
+                    className="cursor-pointer rounded border border-emerald-600/40 bg-emerald-600/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 hover:bg-emerald-600 hover:text-white"
+                  >
+                    Push to Live
+                  </button>
+                )}
                 {(!followPresenter || isCreator) ? (
                   <div
                     className={`inline-flex items-center rounded border px-1 py-0.5 text-[11px] ${
@@ -465,10 +515,10 @@ export default function PanelGrid({
               docId={doc.id}
               zoom={effectiveZoom}
               darkMode={isDark}
-              isCreator={isCreator}
+              isCreator={isCreator && isPrimaryLiveGrid}
               followPresenter={followPresenter}
               syncedScroll={presenterScrolls[panel.panelId]}
-              onPresenterScroll={onPresenterScroll}
+              onPresenterScroll={isPrimaryLiveGrid ? onPresenterScroll : undefined}
               onWheelZoom={
                 isCreator || !followPresenter
                   ? (delta) => updatePanelZoom(effectiveZoom + delta)
@@ -484,7 +534,7 @@ export default function PanelGrid({
                   pageNumber={panel.page}
                   zoom={effectiveZoom}
                   darkMode={isDark}
-                  isCreator={isCreator}
+                  isCreator={isCreator && isPrimaryLiveGrid}
                   followPresenter={followPresenter}
                   syncedScroll={
                     presenterScrolls[`${panel.panelId}:inner`]?.docId === doc.id
@@ -492,9 +542,9 @@ export default function PanelGrid({
                       : undefined
                   }
                   onSendScroll={
-                    isCreator && onPresenterScroll
+                    isCreator && isPrimaryLiveGrid && onPresenterScroll
                       ? (ratioY, ratioX) =>
-                          onPresenterScroll(`${panel.panelId}:inner`, doc.id, ratioY, ratioX)
+                          onPresenterScroll(`${panel.panelId}:inner`, doc.id, ratioY, ratioX, effectiveZoom)
                       : undefined
                   }
                   syncedEdit={docEdits[doc.id]}

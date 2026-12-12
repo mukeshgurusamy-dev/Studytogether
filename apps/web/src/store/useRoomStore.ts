@@ -186,10 +186,20 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setFollowPresenter: (followPresenter) =>
     set((state) => {
       if (!followPresenter) return { followPresenter: false };
+      const isCreatorRole = state.me?.role === 'creator';
+      const lead = state.presenterPanels[0] ?? {
+        panelId: 'p1',
+        docId: state.presenterDocId,
+        page: state.presenterPage,
+        videoTime: 0,
+        isPlaying: false,
+      };
       return {
         followPresenter: true,
-        panelCount: state.presenterPanelCount,
-        panels: state.presenterPanels.map((p) => ({ ...p })),
+        panelCount: isCreatorRole ? state.presenterPanelCount : 1,
+        panels: isCreatorRole
+          ? state.presenterPanels.map((p) => ({ ...p }))
+          : [{ ...lead, panelId: 'p1', docId: state.presenterDocId, page: state.presenterPage }],
         activeDocId: state.presenterDocId,
         activePage: state.presenterPage,
       };
@@ -205,13 +215,20 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       ];
       const pDocId = s.presenter?.docId ?? pPanels[0]?.docId ?? s.documents?.[0]?.id ?? 'wb-default';
       const pPage = s.presenter?.page ?? pPanels[0]?.page ?? 1;
+      const isCreatorRole = s.me?.role === 'creator';
+      const leadPanel: PanelConfig = {
+        ...(pPanels[0] ?? { panelId: 'p1', docId: pDocId, page: pPage, videoTime: 0, isPlaying: false }),
+        panelId: 'p1',
+        docId: pDocId,
+        page: pPage,
+      };
       return {
         me: s.me,
         participants: s.participants ?? [],
         documents: s.documents ?? [],
         docEdits: s.docEdits ?? {},
-        panelCount: pCount,
-        panels: pPanels,
+        panelCount: isCreatorRole ? pCount : 1,
+        panels: isCreatorRole ? pPanels : [leadPanel],
         activeDocId: pDocId,
         activePage: pPage,
         presenterPanelCount: pCount,
@@ -354,13 +371,20 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
           presenterPage: nextPage,
         };
       }
+      const isCreatorRole = state.me?.role === 'creator';
+      const followerLead: PanelConfig = {
+        ...(lead ?? { panelId: 'p1', docId: nextDocId, page: nextPage, videoTime: 0, isPlaying: false }),
+        panelId: 'p1',
+        docId: nextDocId,
+        page: nextPage,
+      };
       return {
         presenterPanelCount: layout.panelCount,
         presenterPanels: nextPresenterPanels,
         presenterDocId: nextDocId,
         presenterPage: nextPage,
-        panelCount: layout.panelCount,
-        panels: nextPresenterPanels.map((p) => ({ ...p })),
+        panelCount: isCreatorRole ? layout.panelCount : 1,
+        panels: isCreatorRole ? nextPresenterPanels.map((p) => ({ ...p })) : [followerLead],
         activeDocId: nextDocId,
         activePage: nextPage,
       };
