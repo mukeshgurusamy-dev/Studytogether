@@ -1,5 +1,19 @@
 import { useRef, useState } from 'react';
-import { Maximize2, Minimize2, ChevronLeft, ChevronRight, Radio, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react';
+import {
+  ChevronLeft,
+  ChevronRight,
+  Lock,
+  Maximize2,
+  Minimize2,
+  Play,
+  Radio,
+  ScanText,
+  Square,
+  Users,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
 import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
@@ -12,6 +26,8 @@ import {
   useRoomStore,
   type BoardTemplate,
   type BoardTheme,
+  type DocCollabMode,
+  type DocCollabState,
   type DocContentEdit,
   type PresenterScrollState,
   type RoomDocument,
@@ -53,6 +69,8 @@ interface PanelGridProps {
   panels: PanelConfig[];
   documents: RoomDocument[];
   docEdits?: Record<string, DocContentEdit>;
+  docCollab?: Record<string, DocCollabState>;
+  myParticipantId?: string;
   presenterScrolls?: Record<string, PresenterScrollState>;
   followPresenter?: boolean;
   remoteCursors?: RemoteCursorState[];
@@ -88,6 +106,8 @@ interface PanelGridProps {
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;
   onAskPin: (docId: string, docVersion: number, page: number, x: number, y: number) => void;
   onRequestFollow?: () => void;
+  onSetDocCollabMode?: (docId: string, mode: DocCollabMode) => void;
+  onDocTurnAction?: (docId: string, action: 'start' | 'stop' | 'force_release') => void;
   onSyncDocEdit?: (
     docId: string,
     edit: Omit<SyncedFileEditPayload, 'updatedAt'>
@@ -168,6 +188,8 @@ export default function PanelGrid({
   panels,
   documents,
   docEdits = {},
+  docCollab = {},
+  myParticipantId,
   presenterScrolls = {},
   followPresenter = true,
   remoteCursors = [],
@@ -182,6 +204,8 @@ export default function PanelGrid({
   onCursorMove,
   onAskPin,
   onRequestFollow,
+  onSetDocCollabMode,
+  onDocTurnAction,
   onSyncDocEdit,
   onPresenterScroll,
   renderMediaPanel,
@@ -253,7 +277,25 @@ export default function PanelGrid({
         if (!doc) return null;
         const isMediaViewOnly = doc.kind === 'video';
         const isPrimaryLiveGrid = panel.panelId === 'p1' || idx === 0;
-        const canLiveEditOnPanel = isCreator || (canEdit && followPresenter);
+        const collab = docCollab[doc.id] ?? {
+          mode: 'turn_taking' as const,
+          holderId: null,
+          holderName: null,
+          updatedAt: 0,
+        };
+        const isConcurrentMode = collab.mode === 'concurrent';
+        const isHoldingTurn = Boolean(collab.holderId && collab.holderId === myParticipantId);
+        const isBlockedByOtherTurn =
+          !isConcurrentMode && Boolean(collab.holderId && collab.holderId !== myParticipantId);
+        const canLiveEditOnPanel = canEdit && !isBlockedByOtherTurn;
+        // Scroll sync rules:
+        // - "At a Time" (concurrent): NO scroll sync so simultaneous editors aren't yanked around.
+        // - "One After Another" (turn_taking): active turn holder (or creator when idle) drives scroll sync!
+        const isScrollLeader =
+          !isConcurrentMode &&
+          isPrimaryLiveGrid &&
+          (collab.holderId ? collab.holderId === myParticipantId : isCreator);
+        const shouldFollowScroll = !isConcurrentMode && !isScrollLeader && followPresenter;
         const isFocused = focusedPanelId === panel.panelId;
         // On mobile (<768px), enforce Single-Focus Stage to prevent split-attention overload
         const mobileVisibilityClass = !focusedPanelId && idx > 0 ? 'hidden md:flex' : 'flex';
@@ -262,13 +304,14 @@ export default function PanelGrid({
           syncedPanelScroll?.docId === doc.id && typeof syncedPanelScroll.zoom === 'number'
             ? syncedPanelScroll.zoom
             : 1;
-        const effectiveZoom =
-          !isCreator && followPresenter ? presenterZoom : localZooms[panel.panelId] ?? 1;
+        const effectiveZoom = shouldFollowScroll
+          ? presenterZoom
+          : localZooms[panel.panelId] ?? 1;
 
         const updatePanelZoom = (nextRaw: number) => {
           const clamped = Math.round(Math.min(3, Math.max(0.5, nextRaw)) * 100) / 100;
           setLocalZooms((prev) => ({ ...prev, [panel.panelId]: clamped }));
-          if (isCreator && isPrimaryLiveGrid && onPresenterScroll) {
+          if (isScrollLeader && onPresenterScroll) {
             const prevRatioY = syncedPanelScroll?.docId === doc.id ? syncedPanelScroll.scrollRatioY : 0;
             const prevRatioX = syncedPanelScroll?.docId === doc.id ? syncedPanelScroll.scrollRatioX : 0;
             onPresenterScroll(panel.panelId, doc.id, prevRatioY, prevRatioX, clamped);
@@ -410,7 +453,106 @@ export default function PanelGrid({
                 })()}
               </div>
 
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
+                {/* Per-File Editing Mode: "At a Time" vs "One After Another" */}
+                {isCreator && onSetDocCollabMode ? (
+                  <div
+                    title="Choose editing mode for this specific file/board"
+                    className={`inline-flex items-center rounded-md border p-0.5 text-[10px] font-semibold ${
+                      isDark ? 'border-zinc-700 bg-zinc-900' : 'border-[#E2DFD7] bg-white'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSetDocCollabMode(doc.id, 'concurrent')}
+                      title="At a Time — Everyone works simultaneously; scroll sync is turned off"
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition ${
+                        isConcurrentMode
+                          ? 'bg-[#2563EB] text-white'
+                          : isDark
+                          ? 'text-zinc-300 hover:bg-zinc-800'
+                          : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                      }`}
+                    >
+                      <Users className="h-2.5 w-2.5" />
+                      At a Time
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetDocCollabMode(doc.id, 'turn_taking')}
+                      title="One After Another — Turn-locked editing with live scroll sync"
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition ${
+                        !isConcurrentMode
+                          ? 'bg-[#2563EB] text-white'
+                          : isDark
+                          ? 'text-zinc-300 hover:bg-zinc-800'
+                          : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                      }`}
+                    >
+                      One After Another
+                    </button>
+                  </div>
+                ) : (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                      isDark
+                        ? 'border-zinc-700 bg-zinc-900 text-zinc-300'
+                        : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                    }`}
+                  >
+                    <Users className="h-2.5 w-2.5 text-[#2563EB]" />
+                    {isConcurrentMode ? 'At a Time' : 'One After Another'}
+                  </span>
+                )}
+
+                {/* Turn-Taking Floor Control Pill (only in "One After Another" mode) */}
+                {!isConcurrentMode && (
+                  <>
+                    {isHoldingTurn ? (
+                      <button
+                        type="button"
+                        onClick={() => onDocTurnAction?.(doc.id, 'stop')}
+                        title="Finish your turn so the next person can edit"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
+                      >
+                        <Square className="h-2.5 w-2.5 fill-current" />
+                        Stop Turn
+                      </button>
+                    ) : collab.holderId ? (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                          isDark
+                            ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+                            : 'border-amber-300 bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        <Lock className="h-2.5 w-2.5" />
+                        {collab.holderName || 'Member'} working
+                        {isCreator && onDocTurnAction && (
+                          <button
+                            type="button"
+                            onClick={() => onDocTurnAction(doc.id, 'force_release')}
+                            title="Release floor lock"
+                            className="ml-0.5 cursor-pointer rounded hover:text-red-500"
+                          >
+                            <X className="h-2.5 w-2.5" />
+                          </button>
+                        )}
+                      </span>
+                    ) : canEdit && onDocTurnAction ? (
+                      <button
+                        type="button"
+                        onClick={() => onDocTurnAction(doc.id, 'start')}
+                        title="Take the floor to work on this file (or simply start drawing/typing)"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-600/40 bg-emerald-600/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white dark:text-emerald-300"
+                      >
+                        <Play className="h-2.5 w-2.5" />
+                        Take Turn
+                      </button>
+                    ) : null}
+                  </>
+                )}
+
                 {isCreator && !isPrimaryLiveGrid && (
                   <button
                     type="button"
@@ -526,12 +668,12 @@ export default function PanelGrid({
               docId={doc.id}
               zoom={effectiveZoom}
               darkMode={isDark}
-              isCreator={isCreator && isPrimaryLiveGrid}
-              followPresenter={followPresenter}
+              isCreator={isScrollLeader}
+              followPresenter={shouldFollowScroll}
               syncedScroll={presenterScrolls[panel.panelId]}
-              onPresenterScroll={isPrimaryLiveGrid ? onPresenterScroll : undefined}
+              onPresenterScroll={isScrollLeader ? onPresenterScroll : undefined}
               onWheelZoom={
-                isCreator || !followPresenter
+                !shouldFollowScroll
                   ? (delta) => updatePanelZoom(effectiveZoom + delta)
                   : undefined
               }
@@ -545,8 +687,8 @@ export default function PanelGrid({
                   pageNumber={panel.page}
                   zoom={effectiveZoom}
                   darkMode={isDark}
-                  isCreator={isCreator && isPrimaryLiveGrid}
-                  followPresenter={followPresenter}
+                  isCreator={isScrollLeader}
+                  followPresenter={shouldFollowScroll}
                   isSharedBoard={true}
                   canLiveEdit={canLiveEditOnPanel}
                   hasEditRole={canEdit}
@@ -557,7 +699,7 @@ export default function PanelGrid({
                       : undefined
                   }
                   onSendScroll={
-                    isCreator && isPrimaryLiveGrid && onPresenterScroll
+                    isScrollLeader && onPresenterScroll
                       ? (ratioY, ratioX) =>
                           onPresenterScroll(`${panel.panelId}:inner`, doc.id, ratioY, ratioX, effectiveZoom)
                       : undefined

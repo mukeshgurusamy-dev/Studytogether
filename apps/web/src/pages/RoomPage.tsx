@@ -402,6 +402,10 @@ export default function RoomPage() {
             s.setDocEdit(msg.docId, msg.edit);
             break;
           }
+          case 'DOC_COLLAB_UPDATED': {
+            s.setDocCollab(msg.docId, msg.collab);
+            break;
+          }
           case 'PRESENTER_NAVIGATED':
             s.applyPresenterNavigate(msg.presenter.docId, msg.presenter.page);
             break;
@@ -2239,6 +2243,8 @@ export default function RoomPage() {
                 panels={store.panels}
                 documents={store.documents}
                 docEdits={store.docEdits}
+                docCollab={store.docCollab}
+                myParticipantId={store.me?.id}
                 presenterScrolls={store.presenterScrolls}
                 followPresenter={store.followPresenter}
                 remoteCursors={Object.values(remoteCursors)}
@@ -2261,6 +2267,12 @@ export default function RoomPage() {
                   setDrawerTab('qa');
                 }}
                 onRequestFollow={() => store.setFollowPresenter(true)}
+                onSetDocCollabMode={(docId, mode) =>
+                  sendWs({ type: 'DOC_COLLAB_MODE_SET', docId, mode })
+                }
+                onDocTurnAction={(docId, action) =>
+                  sendWs({ type: 'DOC_TURN_ACTION', docId, action })
+                }
                 onSyncDocEdit={(docId, edit) => {
                   store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
                   sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });

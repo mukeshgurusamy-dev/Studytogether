@@ -234,6 +234,16 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     requesterId: z.string().min(1),
     approved: z.boolean(),
   }),
+  z.object({
+    type: z.literal('DOC_COLLAB_MODE_SET'),
+    docId: z.string().min(1),
+    mode: z.enum(['concurrent', 'turn_taking']),
+  }),
+  z.object({
+    type: z.literal('DOC_TURN_ACTION'),
+    docId: z.string().min(1),
+    action: z.enum(['start', 'stop', 'force_release']),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

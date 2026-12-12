@@ -31,6 +31,15 @@ export class RoomDO extends DurableObject<Env> {
   private mutedSenders = new Set<string>();
   private questionFlags = new Map<string, Set<string>>();
   private bookmarkHeat = new Map<string, Set<string>>();
+  private docCollabMap: Record<
+    string,
+    {
+      mode: 'concurrent' | 'turn_taking';
+      holderId: string | null;
+      holderName: string | null;
+      updatedAt: number;
+    }
+  > = {};
   private participantCache = new Map<
     string,
     {
@@ -98,6 +107,51 @@ export class RoomDO extends DurableObject<Env> {
     this.bookmarkHeat = new Map(
       Object.entries(heatObj).map(([k, arr]) => [k, new Set(arr)])
     );
+    this.docCollabMap = this.loadJsonMeta('state:docCollab', {});
+  }
+
+  private getDocCollab(docId: string) {
+    return (
+      this.docCollabMap[docId] ?? {
+        mode: 'turn_taking' as const,
+        holderId: null,
+        holderName: null,
+        updatedAt: 0,
+      }
+    );
+  }
+
+  private acquireOrCheckTurn(docId: string, senderId: string, senderName: string): boolean {
+    const cur = this.getDocCollab(docId);
+    if (cur.mode === 'concurrent') return true;
+    if (!cur.holderId) {
+      const next = {
+        mode: 'turn_taking' as const,
+        holderId: senderId,
+        holderName: senderName,
+        updatedAt: Date.now(),
+      };
+      this.docCollabMap[docId] = next;
+      this.saveJsonMeta('state:docCollab', this.docCollabMap);
+      this.broadcastAdmitted({ type: 'DOC_COLLAB_UPDATED', docId, collab: next });
+      return true;
+    }
+    return cur.holderId === senderId;
+  }
+
+  private releaseTurnsHeldBy(participantId: string) {
+    let changed = false;
+    for (const [docId, st] of Object.entries(this.docCollabMap)) {
+      if (st.holderId === participantId) {
+        const next = { ...st, holderId: null, holderName: null, updatedAt: Date.now() };
+        this.docCollabMap[docId] = next;
+        changed = true;
+        this.broadcastAdmitted({ type: 'DOC_COLLAB_UPDATED', docId, collab: next });
+      }
+    }
+    if (changed) {
+      this.saveJsonMeta('state:docCollab', this.docCollabMap);
+    }
   }
 
   private persistMapOfSets(key: string, map: Map<string, Set<string>>) {
@@ -603,6 +657,7 @@ export class RoomDO extends DurableObject<Env> {
       participants,
       documents,
       docEdits,
+      docCollab: this.docCollabMap,
       layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
       boardTemplate: this.getMeta('state:boardTemplate') ?? 'blank',
       presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
@@ -665,6 +720,7 @@ export class RoomDO extends DurableObject<Env> {
           msg.participantId
         );
         this.invalidateParticipantsCache();
+        this.releaseTurnsHeldBy(msg.participantId);
         this.sendToParticipant(msg.participantId, {
           type: 'ROOM_STATE',
           state: this.buildRoomState(msg.participantId),
@@ -684,6 +740,7 @@ export class RoomDO extends DurableObject<Env> {
           msg.participantId
         );
         this.invalidateParticipantsCache();
+        this.releaseTurnsHeldBy(msg.participantId);
         this.sendToParticipant(msg.participantId, { type: 'ADMISSION_DECLINED' });
         break;
       }
@@ -696,6 +753,9 @@ export class RoomDO extends DurableObject<Env> {
           msg.participantId
         );
         this.invalidateParticipantsCache();
+        if (!msg.canEdit) {
+          this.releaseTurnsHeldBy(msg.participantId);
+        }
         this.broadcastAdmitted({
           type: 'PERMISSION_CHANGED',
           participantId: msg.participantId,
@@ -718,6 +778,7 @@ export class RoomDO extends DurableObject<Env> {
           msg.participantId
         );
         this.invalidateParticipantsCache();
+        this.releaseTurnsHeldBy(msg.participantId);
         this.sendToParticipant(msg.participantId, {
           type: 'REMOVED_FROM_ROOM',
           reason: msg.reason,
@@ -737,6 +798,17 @@ export class RoomDO extends DurableObject<Env> {
               type: 'ERROR_PERMISSION_REVOKED',
               opId: msg.opId,
               message: 'Editing permission was removed; kept as local draft.',
+            })
+          );
+          return;
+        }
+        if (!this.acquireOrCheckTurn(msg.docId, sender.id, attachment.displayName)) {
+          const cur = this.getDocCollab(msg.docId);
+          ws.send(
+            JSON.stringify({
+              type: 'ERROR_PERMISSION_REVOKED',
+              opId: msg.opId,
+              message: `${cur.holderName || 'Another member'} is currently working (One After Another mode). Wait until they click Stop.`,
             })
           );
           return;
@@ -913,6 +985,14 @@ export class RoomDO extends DurableObject<Env> {
       }
       case 'LIVE_DRAW': {
         if (!sender.can_edit) return;
+        const curCollab = this.getDocCollab(msg.docId);
+        if (
+          curCollab.mode === 'turn_taking' &&
+          curCollab.holderId &&
+          curCollab.holderId !== sender.id
+        ) {
+          return;
+        }
         this.broadcastAdmitted(
           {
             type: 'LIVE_DRAW_BROADCAST',
@@ -975,6 +1055,62 @@ export class RoomDO extends DurableObject<Env> {
         }
         break;
       }
+      case 'DOC_COLLAB_MODE_SET': {
+        if (sender.role !== 'creator') return;
+        const next = {
+          mode: msg.mode,
+          holderId: null,
+          holderName: null,
+          updatedAt: Date.now(),
+        };
+        this.docCollabMap[msg.docId] = next;
+        this.saveJsonMeta('state:docCollab', this.docCollabMap);
+        this.broadcastAdmitted({ type: 'DOC_COLLAB_UPDATED', docId: msg.docId, collab: next });
+        break;
+      }
+      case 'DOC_TURN_ACTION': {
+        if (!sender.can_edit) return;
+        const cur = this.getDocCollab(msg.docId);
+        if (cur.mode !== 'turn_taking') return;
+        if (msg.action === 'start') {
+          if (!cur.holderId || cur.holderId === sender.id) {
+            const next = {
+              mode: 'turn_taking' as const,
+              holderId: sender.id,
+              holderName: attachment.displayName,
+              updatedAt: Date.now(),
+            };
+            this.docCollabMap[msg.docId] = next;
+            this.saveJsonMeta('state:docCollab', this.docCollabMap);
+            this.broadcastAdmitted({ type: 'DOC_COLLAB_UPDATED', docId: msg.docId, collab: next });
+          }
+        } else if (msg.action === 'stop') {
+          if (cur.holderId === sender.id || sender.role === 'creator') {
+            const next = {
+              mode: 'turn_taking' as const,
+              holderId: null,
+              holderName: null,
+              updatedAt: Date.now(),
+            };
+            this.docCollabMap[msg.docId] = next;
+            this.saveJsonMeta('state:docCollab', this.docCollabMap);
+            this.broadcastAdmitted({ type: 'DOC_COLLAB_UPDATED', docId: msg.docId, collab: next });
+          }
+        } else if (msg.action === 'force_release') {
+          if (sender.role === 'creator') {
+            const next = {
+              mode: 'turn_taking' as const,
+              holderId: null,
+              holderName: null,
+              updatedAt: Date.now(),
+            };
+            this.docCollabMap[msg.docId] = next;
+            this.saveJsonMeta('state:docCollab', this.docCollabMap);
+            this.broadcastAdmitted({ type: 'DOC_COLLAB_UPDATED', docId: msg.docId, collab: next });
+          }
+        }
+        break;
+      }
       case 'DELETE_DOCUMENT': {
         if (!sender.can_edit) return;
         if (msg.docId === 'wb-default') return;
@@ -1019,6 +1155,9 @@ export class RoomDO extends DurableObject<Env> {
       }
       case 'DOC_CONTENT_SYNC': {
         if (!sender.can_edit) return;
+        if (!this.acquireOrCheckTurn(msg.docId, sender.id, attachment.displayName)) {
+          return;
+        }
         let prevEdit: Record<string, unknown> = {};
         try {
           const prevRaw = this.getMeta(`doc_edit:${msg.docId}`);
@@ -1059,7 +1198,14 @@ export class RoomDO extends DurableObject<Env> {
         break;
       }
       case 'PRESENTER_SCROLL': {
-        if (sender.role !== 'creator') return;
+        const curCollab = this.getDocCollab(msg.docId);
+        // In "At a Time" (concurrent) mode, scroll sync is disabled so simultaneous workers aren't yanked around.
+        if (curCollab.mode === 'concurrent') return;
+        // In "One After Another" (turn_taking) mode, the active turn holder (or creator when idle) drives scroll sync!
+        const allowedScroller = curCollab.holderId
+          ? curCollab.holderId === sender.id
+          : sender.role === 'creator';
+        if (!allowedScroller) return;
         let scrollsMap: Record<string, unknown> = {};
         try {
           const raw = this.getMeta('state:presenterScrolls');
@@ -1276,6 +1422,7 @@ export class RoomDO extends DurableObject<Env> {
           sender.id
         );
         this.invalidateParticipantsCache();
+        this.releaseTurnsHeldBy(sender.id);
         ws.send(JSON.stringify({ type: 'LEFT_SNAPSHOT_READY', leftSeq: seq }));
         this.broadcastAdmitted(
           {
@@ -1538,11 +1685,22 @@ export class RoomDO extends DurableObject<Env> {
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    const closingAtt = ws.deserializeAttachment() as WsAttachment | null;
     try {
       const safeCode = code >= 1000 && code <= 4999 && code !== 1005 && code !== 1006 ? code : 1000;
       ws.close(safeCode, reason);
     } catch {
       // Socket already closed
+    }
+    if (closingAtt?.participantId) {
+      const stillConnected = this.ctx.getWebSockets().some((s) => {
+        if (s === ws) return false;
+        const att = s.deserializeAttachment() as WsAttachment | null;
+        return att?.participantId === closingAtt.participantId;
+      });
+      if (!stillConnected) {
+        this.releaseTurnsHeldBy(closingAtt.participantId);
+      }
     }
   }
 

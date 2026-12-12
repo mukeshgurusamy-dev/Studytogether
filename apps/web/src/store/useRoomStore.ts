@@ -96,6 +96,15 @@ export interface DocContentEdit {
   updatedAt: number;
 }
 
+export type DocCollabMode = 'concurrent' | 'turn_taking';
+
+export interface DocCollabState {
+  mode: DocCollabMode;
+  holderId: string | null;
+  holderName: string | null;
+  updatedAt: number;
+}
+
 export interface PresenterScrollState {
   docId: string;
   scrollRatioY: number;
@@ -126,6 +135,7 @@ interface RoomStoreState {
   participants: RoomParticipant[];
   documents: RoomDocument[];
   docEdits: Record<string, DocContentEdit>;
+  docCollab: Record<string, DocCollabState>;
   operations: RoomOperation[];
   liveDraws: Record<string, LiveDrawState>;
   questions: RoomQuestion[];
@@ -154,6 +164,7 @@ interface RoomStoreState {
   addDocument: (doc: RoomDocument) => void;
   removeDocument: (docId: string) => void;
   setDocEdit: (docId: string, edit: DocContentEdit) => void;
+  setDocCollab: (docId: string, collab: DocCollabState) => void;
   setLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   applyPresenterLayout: (layout: { panelCount: number; panels: PanelConfig[] }) => void;
   applyPresenterNavigate: (docId: string, page: number) => void;
@@ -186,6 +197,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   participants: [],
   documents: [],
   docEdits: {},
+  docCollab: {},
   operations: [],
   liveDraws: {},
   questions: [],
@@ -243,6 +255,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         participants: s.participants ?? [],
         documents: s.documents ?? [],
         docEdits: s.docEdits ?? {},
+        docCollab: s.docCollab ?? {},
         panelCount: isCreatorRole ? pCount : 1,
         panels: isCreatorRole ? pPanels : [leadPanel],
         activeDocId: pDocId,
@@ -371,6 +384,14 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       docEdits: {
         ...state.docEdits,
         [docId]: { ...state.docEdits[docId], ...edit },
+      },
+    })),
+
+  setDocCollab: (docId, collab) =>
+    set((state) => ({
+      docCollab: {
+        ...state.docCollab,
+        [docId]: collab,
       },
     })),
 
