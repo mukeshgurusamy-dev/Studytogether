@@ -84,6 +84,7 @@ export default function AnnotationCanvas({
   const pageOpsMapRef = useRef<Map<string, RoomOperation>>(new Map());
 
   const operations = useRoomStore((s) => s.operations);
+  const stagedOps = useRoomStore((s) => s.stagedOps);
   const questions = useRoomStore((s) => s.questions);
   const activeTool = useRoomStore((s) => s.tool);
   const boardTheme = useRoomStore((s) => s.boardTheme);
@@ -127,13 +128,15 @@ export default function AnnotationCanvas({
   onCursorMoveRef.current = onCursorMove;
   onAskPinRef.current = onAskPin;
 
-  const pageOps = useMemo(
-    () =>
-      operations.filter(
-        (o) => o.docId === docId && o.docVersion === docVersion && o.page === page
-      ),
-    [operations, docId, docVersion, page]
-  );
+  const pageOps = useMemo(() => {
+    const shared = operations.filter(
+      (o) => o.docId === docId && o.docVersion === docVersion && o.page === page
+    );
+    const staged = stagedOps.filter(
+      (o) => o.docId === docId && o.docVersion === docVersion && o.page === page
+    );
+    return staged.length > 0 ? [...shared, ...staged] : shared;
+  }, [operations, stagedOps, docId, docVersion, page]);
   const pageQuestions = useMemo(
     () =>
       questions.filter(
@@ -612,14 +615,32 @@ export default function AnnotationCanvas({
           maxY: pt[1] + 0.02,
         });
         if (hits.length > 0) {
-          onCommitOpRef.current({
-            opId: crypto.randomUUID(),
+          const opId = crypto.randomUUID();
+          const payload = { targetOpIds: hits.map((h) => h.opId) };
+          const { draftMode: isDraft, me } = useRoomStore.getState();
+          const newOp = {
+            seq: -1,
+            opId,
+            authorId: me?.id ?? 'me',
             docId,
             docVersion,
             page,
             kind: 'erase',
-            payload: { targetOpIds: hits.map((h) => h.opId) },
-          });
+            payload,
+          };
+          if (isDraft) {
+            useRoomStore.getState().addStagedOperation(newOp);
+          } else {
+            useRoomStore.getState().addOperation(newOp);
+            onCommitOpRef.current({
+              opId,
+              docId,
+              docVersion,
+              page,
+              kind: 'erase',
+              payload,
+            });
+          }
         }
         return;
       }
@@ -692,7 +713,12 @@ export default function AnnotationCanvas({
       const now = performance.now();
       const pt = normalize(e.clientX, e.clientY, e.pressure);
 
-      if ((canEdit || tool === 'laser') && now - lastCursorSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+      const isDraft = useRoomStore.getState().draftMode;
+
+      if (
+        (tool === 'laser' || (canEdit && !isDraft)) &&
+        now - lastCursorSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS
+      ) {
         lastCursorSentRef.current = now;
         onCursorMoveRef.current(pt[0], pt[1], tool === 'laser');
       }
@@ -700,7 +726,7 @@ export default function AnnotationCanvas({
       if (draggingOpRef.current) {
         draggingOpRef.current.dx = pt[0] - draggingOpRef.current.startX;
         draggingOpRef.current.dy = pt[1] - draggingOpRef.current.startY;
-        if (now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+        if (!isDraft && now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
           lastLiveDrawSentRef.current = now;
           onLiveDrawRef.current?.('move', {
             opId: draggingOpRef.current.op.opId,
@@ -715,7 +741,7 @@ export default function AnnotationCanvas({
       const { color, strokeSize } = useRoomStore.getState();
       if (tool === 'arrow' || tool === 'rect') {
         shapeEndRef.current = { x: pt[0], y: pt[1] };
-        if (shapeStartRef.current && now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+        if (!isDraft && shapeStartRef.current && now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
           lastLiveDrawSentRef.current = now;
           onLiveDrawRef.current?.(tool, {
             x1: shapeStartRef.current.x,
@@ -732,7 +758,7 @@ export default function AnnotationCanvas({
       for (const ev of events) {
         currentPointsRef.current.push(normalize(ev.clientX, ev.clientY, ev.pressure));
       }
-      if (now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
+      if (!isDraft && now - lastLiveDrawSentRef.current >= ROOM_LIMITS.CURSOR_THROTTLE_MS) {
         lastLiveDrawSentRef.current = now;
         onLiveDrawRef.current?.(tool === 'highlighter' ? 'highlighter' : 'stroke', {
           points: currentPointsRef.current,
@@ -742,33 +768,46 @@ export default function AnnotationCanvas({
       }
     };
 
+    const emitOrStageOp = (
+      kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase' | 'move' | 'edit_text' | 'edit_style',
+      payload: unknown
+    ) => {
+      const opId = crypto.randomUUID();
+      const { draftMode: isDraft, me } = useRoomStore.getState();
+      const newOp = {
+        seq: -1,
+        opId,
+        authorId: me?.id ?? 'me',
+        docId,
+        docVersion,
+        page,
+        kind,
+        payload,
+      };
+      if (isDraft) {
+        useRoomStore.getState().addStagedOperation(newOp);
+      } else {
+        useRoomStore.getState().addOperation(newOp);
+        onCommitOpRef.current({
+          opId,
+          docId,
+          docVersion,
+          page,
+          kind,
+          payload,
+        });
+      }
+    };
+
     const onPointerUp = () => {
+      const isDraft = useRoomStore.getState().draftMode;
       if (draggingOpRef.current) {
         const { op, dx, dy } = draggingOpRef.current;
         draggingOpRef.current = null;
         setLocalDraggingOpId(null);
-        onLiveDrawRef.current?.('clear');
+        if (!isDraft) onLiveDrawRef.current?.('clear');
         if (Math.hypot(dx, dy) > 0.012) {
-          const moveOpId = crypto.randomUUID();
-          const movePayload = { targetOpId: op.opId, dx, dy };
-          useRoomStore.getState().addOperation({
-            seq: -1,
-            opId: moveOpId,
-            authorId: useRoomStore.getState().me?.id ?? 'me',
-            docId,
-            docVersion,
-            page,
-            kind: 'move',
-            payload: movePayload,
-          });
-          onCommitOpRef.current({
-            opId: moveOpId,
-            docId,
-            docVersion,
-            page,
-            kind: 'move',
-            payload: movePayload,
-          });
+          emitOrStageOp('move', { targetOpId: op.opId, dx, dy });
         } else if (op.kind === 'text') {
           const t = op.payload as {
             x: number;
@@ -792,7 +831,7 @@ export default function AnnotationCanvas({
 
       if (!isDrawingRef.current) return;
       isDrawingRef.current = false;
-      onLiveDrawRef.current?.('clear');
+      if (!isDraft) onLiveDrawRef.current?.('clear');
       const { tool, color, strokeSize } = useRoomStore.getState();
 
       if ((tool === 'arrow' || tool === 'rect') && shapeStartRef.current && shapeEndRef.current) {
@@ -800,26 +839,7 @@ export default function AnnotationCanvas({
         const end = shapeEndRef.current;
         shapeStartRef.current = null;
         shapeEndRef.current = null;
-        const opId = crypto.randomUUID();
-        const payload = { shape: tool, x1: s.x, y1: s.y, x2: end.x, y2: end.y, color, size: strokeSize };
-        useRoomStore.getState().addOperation({
-          seq: -1,
-          opId,
-          authorId: useRoomStore.getState().me?.id ?? 'me',
-          docId,
-          docVersion,
-          page,
-          kind: 'shape',
-          payload,
-        });
-        onCommitOpRef.current({
-          opId,
-          docId,
-          docVersion,
-          page,
-          kind: 'shape',
-          payload,
-        });
+        emitOrStageOp('shape', { shape: tool, x1: s.x, y1: s.y, x2: end.x, y2: end.y, color, size: strokeSize });
         return;
       }
 
@@ -827,27 +847,8 @@ export default function AnnotationCanvas({
       currentPointsRef.current = [];
       if (pts.length === 0) return;
 
-      const opId = crypto.randomUUID();
       const kind = tool === 'highlighter' ? 'highlighter' : 'stroke';
-      const payload = { points: pts, color, size: strokeSize };
-      useRoomStore.getState().addOperation({
-        seq: -1,
-        opId,
-        authorId: useRoomStore.getState().me?.id ?? 'me',
-        docId,
-        docVersion,
-        page,
-        kind,
-        payload,
-      });
-      onCommitOpRef.current({
-        opId,
-        docId,
-        docVersion,
-        page,
-        kind,
-        payload,
-      });
+      emitOrStageOp(kind, { points: pts, color, size: strokeSize });
     };
 
     active.addEventListener('pointerdown', onPointerDown);
@@ -900,10 +901,10 @@ export default function AnnotationCanvas({
           const anchorY = hitBox ? hitBox.minY : 0.1;
 
           const commitStyleChange = (patch: { size?: number; fontSize?: number; color?: string }) => {
-            const { me } = useRoomStore.getState();
+            const { draftMode: isDraft, me } = useRoomStore.getState();
             const opId = crypto.randomUUID();
             const payload = { targetOpId: selOp.opId, ...patch };
-            useRoomStore.getState().addOperation({
+            const newOp = {
               seq: -1,
               opId,
               authorId: me?.id ?? 'me',
@@ -912,15 +913,20 @@ export default function AnnotationCanvas({
               page,
               kind: 'edit_style',
               payload,
-            });
-            onCommitOpRef.current({
-              opId,
-              docId,
-              docVersion,
-              page,
-              kind: 'edit_style',
-              payload,
-            });
+            };
+            if (isDraft) {
+              useRoomStore.getState().addStagedOperation(newOp);
+            } else {
+              useRoomStore.getState().addOperation(newOp);
+              onCommitOpRef.current({
+                opId,
+                docId,
+                docVersion,
+                page,
+                kind: 'edit_style',
+                payload,
+              });
+            }
           };
 
           if (selOp.kind === 'text') {
@@ -1027,7 +1033,7 @@ export default function AnnotationCanvas({
             e.stopPropagation();
             const trimmed = textEditor.value.trim();
             if (trimmed) {
-              const { me } = useRoomStore.getState();
+              const { draftMode: isDraft, me } = useRoomStore.getState();
               const opId = crypto.randomUUID();
               if (textEditor.mode === 'create') {
                 const payload = {
@@ -1037,7 +1043,7 @@ export default function AnnotationCanvas({
                   color: textEditor.color,
                   fontSize: textEditor.fontSize,
                 };
-                useRoomStore.getState().addOperation({
+                const newOp = {
                   seq: -1,
                   opId,
                   authorId: me?.id ?? 'me',
@@ -1046,15 +1052,20 @@ export default function AnnotationCanvas({
                   page,
                   kind: 'text',
                   payload,
-                });
-                onCommitOpRef.current({
-                  opId,
-                  docId,
-                  docVersion,
-                  page,
-                  kind: 'text',
-                  payload,
-                });
+                };
+                if (isDraft) {
+                  useRoomStore.getState().addStagedOperation(newOp);
+                } else {
+                  useRoomStore.getState().addOperation(newOp);
+                  onCommitOpRef.current({
+                    opId,
+                    docId,
+                    docVersion,
+                    page,
+                    kind: 'text',
+                    payload,
+                  });
+                }
               } else if (textEditor.targetOpId) {
                 const payload = {
                   targetOpId: textEditor.targetOpId,
@@ -1062,7 +1073,7 @@ export default function AnnotationCanvas({
                   fontSize: textEditor.fontSize,
                   color: textEditor.color,
                 };
-                useRoomStore.getState().addOperation({
+                const newOp = {
                   seq: -1,
                   opId,
                   authorId: me?.id ?? 'me',
@@ -1071,15 +1082,20 @@ export default function AnnotationCanvas({
                   page,
                   kind: 'edit_text',
                   payload,
-                });
-                onCommitOpRef.current({
-                  opId,
-                  docId,
-                  docVersion,
-                  page,
-                  kind: 'edit_text',
-                  payload,
-                });
+                };
+                if (isDraft) {
+                  useRoomStore.getState().addStagedOperation(newOp);
+                } else {
+                  useRoomStore.getState().addOperation(newOp);
+                  onCommitOpRef.current({
+                    opId,
+                    docId,
+                    docVersion,
+                    page,
+                    kind: 'edit_text',
+                    payload,
+                  });
+                }
               }
             }
             setTextEditor(null);

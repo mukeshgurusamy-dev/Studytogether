@@ -122,6 +122,7 @@ interface RoomStoreState {
   boardTemplate: BoardTemplate;
   connectionState: 'connecting' | 'saved' | 'saving' | 'reconnecting' | 'ended';
   followPresenter: boolean;
+  draftMode: boolean;
   activeDocId: string;
   activePage: number;
   panelCount: number;
@@ -135,8 +136,11 @@ interface RoomStoreState {
   participants: RoomParticipant[];
   documents: RoomDocument[];
   docEdits: Record<string, DocContentEdit>;
+  stagedDocEdits: Record<string, DocContentEdit>;
   docCollab: Record<string, DocCollabState>;
   operations: RoomOperation[];
+  stagedOps: RoomOperation[];
+  stagedRedoOps: RoomOperation[];
   liveDraws: Record<string, LiveDrawState>;
   questions: RoomQuestion[];
   replies: RoomReply[];
@@ -150,10 +154,19 @@ interface RoomStoreState {
   setBoardTemplate: (template: BoardTemplate) => void;
   setConnectionState: (s: RoomStoreState['connectionState']) => void;
   setFollowPresenter: (follow: boolean) => void;
+  setDraftMode: (draft: boolean) => void;
   setActiveView: (docId: string, page: number) => void;
   setBannerNotice: (msg: string | null) => void;
   hydrateRoomState: (state: any) => void;
   addOperation: (op: RoomOperation) => void;
+  addStagedOperation: (op: RoomOperation) => void;
+  undoStagedOperation: () => boolean;
+  redoStagedOperation: () => boolean;
+  setStagedDocEdit: (docId: string, edit: DocContentEdit) => void;
+  discardStagedDrafts: (docId?: string) => void;
+  consumeStagedDraftsForPublish: (
+    docId?: string
+  ) => { ops: RoomOperation[]; docEdits: Record<string, DocContentEdit> };
   updateOperationPayload: (opId: string, payload: unknown) => void;
   markOpUndone: (opId: string) => void;
   setLiveDraw: (draw: LiveDrawState) => void;
@@ -184,6 +197,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   boardTemplate: 'blank',
   connectionState: 'connecting',
   followPresenter: true,
+  draftMode: false,
   activeDocId: 'wb-default',
   activePage: 1,
   panelCount: 1,
@@ -197,8 +211,11 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   participants: [],
   documents: [],
   docEdits: {},
+  stagedDocEdits: {},
   docCollab: {},
   operations: [],
+  stagedOps: [],
+  stagedRedoOps: [],
   liveDraws: {},
   questions: [],
   replies: [],
@@ -211,6 +228,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setBoardTheme: (boardTheme) => set({ boardTheme }),
   setBoardTemplate: (boardTemplate) => set({ boardTemplate }),
   setConnectionState: (connectionState) => set({ connectionState }),
+  setDraftMode: (draftMode) => set({ draftMode }),
   setFollowPresenter: (followPresenter) =>
     set((state) => {
       if (!followPresenter) return { followPresenter: false };
@@ -236,7 +254,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setBannerNotice: (bannerNotice) => set({ bannerNotice }),
 
   hydrateRoomState: (s) =>
-    set(() => {
+    set((prev) => {
       const pCount = s.layout?.panelCount ?? 1;
       const pPanels: PanelConfig[] = s.layout?.panels ?? [
         { panelId: 'p1', docId: 'wb-default', page: 1, videoTime: 0, isPlaying: false },
@@ -244,6 +262,9 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       const pDocId = s.presenter?.docId ?? pPanels[0]?.docId ?? s.documents?.[0]?.id ?? 'wb-default';
       const pPage = s.presenter?.page ?? pPanels[0]?.page ?? 1;
       const isCreatorRole = s.me?.role === 'creator';
+      // Editors default to Private Draft Mode (even while following!) so their work stays private until "Show to Others";
+      // Creators default to Live Direct so teaching broadcasts immediately.
+      const nextDraftMode = prev.me ? prev.draftMode : !isCreatorRole;
       const leadPanel: PanelConfig = {
         ...(pPanels[0] ?? { panelId: 'p1', docId: pDocId, page: pPage, videoTime: 0, isPlaying: false }),
         panelId: 'p1',
@@ -252,6 +273,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       };
       return {
         me: s.me,
+        draftMode: nextDraftMode,
         participants: s.participants ?? [],
         documents: s.documents ?? [],
         docEdits: s.docEdits ?? {},
@@ -300,6 +322,103 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       }
       return { operations: sortOps([...state.operations, op]), connectionState: 'saved' };
     }),
+
+  addStagedOperation: (op) =>
+    set((state) => ({
+      stagedOps: [...state.stagedOps, op],
+      stagedRedoOps: [],
+    })),
+
+  undoStagedOperation: () => {
+    let handled = false;
+    set((state) => {
+      if (state.stagedOps.length === 0) return state;
+      handled = true;
+      const popped = state.stagedOps[state.stagedOps.length - 1];
+      return {
+        stagedOps: state.stagedOps.slice(0, -1),
+        stagedRedoOps: [popped, ...state.stagedRedoOps],
+      };
+    });
+    return handled;
+  },
+
+  redoStagedOperation: () => {
+    let handled = false;
+    set((state) => {
+      if (state.stagedRedoOps.length === 0) return state;
+      handled = true;
+      const [restored, ...rest] = state.stagedRedoOps;
+      return {
+        stagedOps: [...state.stagedOps, restored],
+        stagedRedoOps: rest,
+      };
+    });
+    return handled;
+  },
+
+  setStagedDocEdit: (docId, edit) =>
+    set((state) => ({
+      stagedDocEdits: {
+        ...state.stagedDocEdits,
+        [docId]: { ...state.stagedDocEdits[docId], ...edit },
+      },
+    })),
+
+  discardStagedDrafts: (docId) =>
+    set((state) => {
+      if (!docId) {
+        return { stagedOps: [], stagedRedoOps: [], stagedDocEdits: {} };
+      }
+      const nextDocEdits = { ...state.stagedDocEdits };
+      delete nextDocEdits[docId];
+      return {
+        stagedOps: state.stagedOps.filter((o) => o.docId !== docId),
+        stagedRedoOps: state.stagedRedoOps.filter((o) => o.docId !== docId),
+        stagedDocEdits: nextDocEdits,
+      };
+    }),
+
+  consumeStagedDraftsForPublish: (docId) => {
+    let publishedOps: RoomOperation[] = [];
+    let publishedEdits: Record<string, DocContentEdit> = {};
+    set((state) => {
+      if (!docId) {
+        publishedOps = [...state.stagedOps];
+        publishedEdits = { ...state.stagedDocEdits };
+        const mergedDocEdits = { ...state.docEdits };
+        for (const [k, v] of Object.entries(publishedEdits)) {
+          mergedDocEdits[k] = { ...mergedDocEdits[k], ...v };
+        }
+        return {
+          operations: [...state.operations, ...publishedOps],
+          docEdits: mergedDocEdits,
+          stagedOps: [],
+          stagedRedoOps: [],
+          stagedDocEdits: {},
+        };
+      }
+      publishedOps = state.stagedOps.filter((o) => o.docId === docId);
+      if (state.stagedDocEdits[docId]) {
+        publishedEdits = { [docId]: state.stagedDocEdits[docId] };
+      }
+      const remainingEdits = { ...state.stagedDocEdits };
+      delete remainingEdits[docId];
+      return {
+        operations: [...state.operations, ...publishedOps],
+        docEdits: publishedEdits[docId]
+          ? {
+              ...state.docEdits,
+              [docId]: { ...state.docEdits[docId], ...publishedEdits[docId] },
+            }
+          : state.docEdits,
+        stagedOps: state.stagedOps.filter((o) => o.docId !== docId),
+        stagedRedoOps: state.stagedRedoOps.filter((o) => o.docId !== docId),
+        stagedDocEdits: remainingEdits,
+      };
+    });
+    return { ops: publishedOps, docEdits: publishedEdits };
+  },
 
   updateOperationPayload: (opId, payload) =>
     set((state) => ({

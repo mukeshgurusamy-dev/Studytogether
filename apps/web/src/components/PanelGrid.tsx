@@ -69,7 +69,9 @@ interface PanelGridProps {
   panels: PanelConfig[];
   documents: RoomDocument[];
   docEdits?: Record<string, DocContentEdit>;
+  stagedDocEdits?: Record<string, DocContentEdit>;
   docCollab?: Record<string, DocCollabState>;
+  draftMode?: boolean;
   myParticipantId?: string;
   presenterScrolls?: Record<string, PresenterScrollState>;
   followPresenter?: boolean;
@@ -188,7 +190,9 @@ export default function PanelGrid({
   panels,
   documents,
   docEdits = {},
+  stagedDocEdits = {},
   docCollab = {},
+  draftMode = false,
   myParticipantId,
   presenterScrolls = {},
   followPresenter = true,
@@ -287,7 +291,10 @@ export default function PanelGrid({
         const isHoldingTurn = Boolean(collab.holderId && collab.holderId === myParticipantId);
         const isBlockedByOtherTurn =
           !isConcurrentMode && Boolean(collab.holderId && collab.holderId !== myParticipantId);
-        const canLiveEditOnPanel = canEdit && !isBlockedByOtherTurn;
+        // Editors can always draft privately (even while following or while someone else holds the live turn);
+        // direct live broadcast respects the turn-taking lock when "One After Another" is active.
+        const canLiveEditOnPanel = canEdit && (Boolean(draftMode) || !isBlockedByOtherTurn);
+        const effectiveDocEdit = stagedDocEdits[doc.id] ?? docEdits[doc.id];
         // Scroll sync rules:
         // - "At a Time" (concurrent): NO scroll sync so simultaneous editors aren't yanked around.
         // - "One After Another" (turn_taking): active turn holder (or creator when idle) drives scroll sync!
@@ -623,7 +630,7 @@ export default function PanelGrid({
             {(() => {
               const displayedOcr =
                 ocrResults[doc.id] ||
-                (doc.kind === 'image' ? docEdits[doc.id]?.textContent : undefined);
+                (doc.kind === 'image' ? effectiveDocEdit?.textContent : undefined);
               if (!displayedOcr) return null;
               return (
                 <div className="border-b border-[#E2DFD7] bg-[#EFF6FF]/60 px-3 py-2 text-xs">
@@ -704,7 +711,7 @@ export default function PanelGrid({
                           onPresenterScroll(`${panel.panelId}:inner`, doc.id, ratioY, ratioX, effectiveZoom)
                       : undefined
                   }
-                  syncedEdit={docEdits[doc.id]}
+                  syncedEdit={effectiveDocEdit}
                   onSyncEdit={
                     canLiveEditOnPanel && onSyncDocEdit
                       ? (edit) => onSyncDocEdit(doc.id, edit)

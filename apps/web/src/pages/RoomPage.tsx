@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   Download,
   Eraser,
+  Eye,
+  EyeOff,
   FileText,
   Hand,
   Headphones,
@@ -722,15 +724,21 @@ export default function RoomPage() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
-          sendWs({ type: 'OP_REDO' });
+          if (!s.redoStagedOperation()) {
+            sendWs({ type: 'OP_REDO' });
+          }
         } else {
-          sendWs({ type: 'OP_UNDO' });
+          if (!s.undoStagedOperation()) {
+            sendWs({ type: 'OP_UNDO' });
+          }
         }
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
         e.preventDefault();
-        sendWs({ type: 'OP_REDO' });
+        if (!s.redoStagedOperation()) {
+          sendWs({ type: 'OP_REDO' });
+        }
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1971,29 +1979,8 @@ export default function RoomPage() {
             store.boardTheme === 'dark' ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
           }`}
         >
-          {/* Compact Editing Toolbar (creator always; editors when in Follow Live Board mode) */}
-          {canEdit && !isCreator && !store.followPresenter && !openPrivateFile && (
-            <div
-              className={`mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs ${
-                store.boardTheme === 'dark'
-                  ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
-                  : 'border-amber-300 bg-amber-50 text-amber-900'
-              }`}
-            >
-              <span>
-                <strong>Free View (Read-Only):</strong> Switch to <strong>Follow</strong> mode to edit
-                the Shared Live Board with everyone.
-              </span>
-              <button
-                type="button"
-                onClick={() => store.setFollowPresenter(true)}
-                className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
-              >
-                Follow &amp; Edit Live
-              </button>
-            </div>
-          )}
-          {(isCreator || (canEdit && store.followPresenter)) && (
+          {/* Compact Editing Toolbar (available to Creator & Editors in both Follow Mode and Free View!) */}
+          {canEdit && (
             <div
               className={`no-scrollbar mb-2 flex shrink-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border p-1 shadow-xs sm:inline-flex ${
                 store.boardTheme === 'dark'
@@ -2113,7 +2100,11 @@ export default function RoomPage() {
                 </div>
               )}
               <button
-                onClick={() => sendWs({ type: 'OP_UNDO' })}
+                onClick={() => {
+                  if (!useRoomStore.getState().undoStagedOperation()) {
+                    sendWs({ type: 'OP_UNDO' });
+                  }
+                }}
                 title="Undo my last action (Ctrl+Z)"
                 className={`ml-1 cursor-pointer rounded-md p-2 ${
                   store.boardTheme === 'dark'
@@ -2124,7 +2115,11 @@ export default function RoomPage() {
                 <Undo2 className="h-4 w-4" />
               </button>
               <button
-                onClick={() => sendWs({ type: 'OP_REDO' })}
+                onClick={() => {
+                  if (!useRoomStore.getState().redoStagedOperation()) {
+                    sendWs({ type: 'OP_REDO' });
+                  }
+                }}
                 title="Redo my last undone action (Ctrl+Y / Ctrl+Shift+Z)"
                 className={`cursor-pointer rounded-md p-2 ${
                   store.boardTheme === 'dark'
@@ -2133,6 +2128,37 @@ export default function RoomPage() {
                 }`}
               >
                 <Redo2 className="h-4 w-4" />
+              </button>
+              <div className={`mx-1 h-4 w-px shrink-0 ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
+              <button
+                type="button"
+                onClick={() => store.setDraftMode(!store.draftMode)}
+                title={
+                  store.draftMode
+                    ? 'Private Draft Mode ON — Your edits stay hidden from Creator & Students while you see live collaborative updates. Click to switch to Live Direct.'
+                    : 'Live Direct Mode ON — Your edits reflect live to everyone immediately. Click to switch to Private Draft Mode.'
+                }
+                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
+                  store.draftMode
+                    ? store.boardTheme === 'dark'
+                      ? 'border-violet-500/50 bg-violet-950/50 text-violet-200 hover:bg-violet-900/60'
+                      : 'border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100'
+                    : store.boardTheme === 'dark'
+                    ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/60'
+                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                }`}
+              >
+                {store.draftMode ? (
+                  <>
+                    <EyeOff className="h-3.5 w-3.5" />
+                    Private Draft
+                  </>
+                ) : (
+                  <>
+                    <Radio className="h-3.5 w-3.5" />
+                    Live Direct
+                  </>
+                )}
               </button>
               <div className={`mx-1 h-4 w-px ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
               <select
@@ -2174,6 +2200,104 @@ export default function RoomPage() {
               </button>
             </div>
           )}
+
+          {/* Private Draft Decision Bar: Show to Others vs Don't Show */}
+          {canEdit &&
+            !openPrivateFile &&
+            (store.stagedOps.length > 0 || Object.keys(store.stagedDocEdits).length > 0) &&
+            (() => {
+              const stagedCount =
+                store.stagedOps.length + Object.keys(store.stagedDocEdits).length;
+              const stagedDocIds = Array.from(
+                new Set([
+                  ...store.stagedOps.map((o) => o.docId),
+                  ...Object.keys(store.stagedDocEdits),
+                ])
+              );
+              const blockingCollab = stagedDocIds
+                .map((id) => store.docCollab[id])
+                .find(
+                  (c) =>
+                    c &&
+                    c.mode !== 'concurrent' &&
+                    c.holderId &&
+                    c.holderId !== store.me?.id
+                );
+
+              return (
+                <div
+                  className={`mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xs ${
+                    store.boardTheme === 'dark'
+                      ? 'border-violet-500/40 bg-violet-950/40 text-violet-100'
+                      : 'border-violet-300 bg-violet-50 text-violet-950'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                      <EyeOff className="h-2.5 w-2.5" />
+                      Private Draft ({stagedCount})
+                    </span>
+                    <span>
+                      Hidden from Creator &amp; Students while you still see live collaborative works.
+                      {blockingCollab
+                        ? ` (${blockingCollab.holderName || 'Member'} is currently holding the turn — wait for Stop Turn to show.)`
+                        : ' Ready to share your work?'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={Boolean(blockingCollab)}
+                      onClick={() => {
+                        const { ops, docEdits } = store.consumeStagedDraftsForPublish();
+                        for (const op of ops) {
+                          sendWs({
+                            type: 'OP_COMMIT',
+                            opId: op.opId,
+                            docId: op.docId,
+                            docVersion: op.docVersion,
+                            page: op.page,
+                            kind: op.kind,
+                            payload: op.payload,
+                          });
+                        }
+                        for (const [docId, edit] of Object.entries(docEdits)) {
+                          const { updatedAt: _u, ...syncPayload } = edit;
+                          sendWs({
+                            type: 'DOC_CONTENT_SYNC',
+                            docId,
+                            ...syncPayload,
+                            isTable: Boolean(syncPayload.isTable),
+                          });
+                        }
+                      }}
+                      title={
+                        blockingCollab
+                          ? `Wait for ${blockingCollab.holderName || 'active member'} to Stop Turn before publishing`
+                          : 'Publish your work so Creator, Editors, and Students see it live'
+                      }
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Eye className="h-3 w-3" />
+                      Show to Others
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => store.discardStagedDrafts()}
+                      title="Discard your private draft and keep seeing collaborative works from others"
+                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
+                        store.boardTheme === 'dark'
+                          ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                          : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
+                      }`}
+                    >
+                      <X className="h-3 w-3" />
+                      Don&apos;t Show
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
 
           {/* 1-4 Panel Collaborative Grid (scales from 320px phone -> 4K/TV, independent scrollbars per panel) */}
           <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 3xl:max-w-[1520px] 4xl:max-w-[1840px] 5xl:max-w-[2300px]">
@@ -2243,7 +2367,9 @@ export default function RoomPage() {
                 panels={store.panels}
                 documents={store.documents}
                 docEdits={store.docEdits}
+                stagedDocEdits={store.stagedDocEdits}
                 docCollab={store.docCollab}
+                draftMode={store.draftMode}
                 myParticipantId={store.me?.id}
                 presenterScrolls={store.presenterScrolls}
                 followPresenter={store.followPresenter}
@@ -2274,6 +2400,17 @@ export default function RoomPage() {
                   sendWs({ type: 'DOC_TURN_ACTION', docId, action })
                 }
                 onSyncDocEdit={(docId, edit) => {
+                  const liveState = useRoomStore.getState();
+                  if (liveState.draftMode) {
+                    const base = liveState.stagedDocEdits[docId] ?? liveState.docEdits[docId];
+                    store.setStagedDocEdit(docId, {
+                      ...base,
+                      ...edit,
+                      isTable: Boolean(edit.isTable ?? base?.isTable),
+                      updatedAt: Date.now(),
+                    });
+                    return;
+                  }
                   store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
                   sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
                 }}

@@ -234,6 +234,7 @@ export default function UniversalFileSurface({
   onSyncEditRef.current = onSyncEdit;
   const syncedEditRef = useRef(syncedEdit);
   syncedEditRef.current = syncedEdit;
+  const hadSyncedEditRef = useRef(false);
 
   // Leading + trailing 28ms (~35 Hz) stream so continuous editor typing reflects immediately in real time!
   const scheduleSync = (edit: Omit<SyncedFileEditPayload, 'updatedAt'>) => {
@@ -366,6 +367,7 @@ export default function UniversalFileSurface({
 
   useEffect(() => {
     let cancelled = false;
+    hadSyncedEditRef.current = false;
     setError(null);
     setFormatError(null);
     setIsEditing(false);
@@ -518,7 +520,20 @@ export default function UniversalFileSurface({
 
   // Apply live remote collaborative edits, view mode switches & execution outputs smoothly
   useEffect(() => {
-    if (!syncedEdit) return;
+    if (!syncedEdit) {
+      if (hadSyncedEditRef.current) {
+        hadSyncedEditRef.current = false;
+        setTextContent(originalText);
+        setTableRows(originalRows.map((r) => [...r]));
+        setIsDirty(false);
+        setIsEditing(false);
+        setRemoteIsEditing(false);
+        setRunResult(null);
+        setIsRunning(false);
+      }
+      return;
+    }
+    hadSyncedEditRef.current = true;
     if (syncedEdit.isTable && Array.isArray(syncedEdit.tableRows)) {
       setTableRows(syncedEdit.tableRows.map((r) => [...r]));
       setIsDirty(true);
@@ -985,16 +1000,13 @@ export default function UniversalFileSurface({
             </>
           )}
 
-          {isSharedBoard && hasEditRole && !canLiveEdit && onRequestFollow ? (
-            <button
-              type="button"
-              onClick={onRequestFollow}
-              title="Switch to Follow Live Board mode to edit or run this shared file live"
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500 hover:text-white dark:text-amber-300"
+          {isSharedBoard && hasEditRole && !canLiveEdit ? (
+            <span
+              title="Another member currently holds the turn on this file — switch to Private Draft or wait for Stop Turn"
+              className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
             >
-              <Edit3 className="h-3 w-3" />
-              Follow to Edit Live
-            </button>
+              Turn Locked
+            </span>
           ) : (!isSharedBoard || canLiveEdit) ? (
             <button
               onClick={() => {
