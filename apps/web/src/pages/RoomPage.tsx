@@ -1901,8 +1901,13 @@ export default function RoomPage() {
       )}
 
       {/* Main Workspace + Collapsible Side Drawer */}
-      <div className="flex flex-1 overflow-hidden">
-        <main ref={mainScrollRef} className="relative flex-1 overflow-auto p-3 sm:p-5">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <main
+          ref={mainScrollRef}
+          className={`relative flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 transition-colors ${
+            store.boardTheme === 'dark' ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
+          }`}
+        >
           {/* Compact Editing Toolbar (scrollable on small phones, crisp on desktop/4K) */}
           {canEdit && (
             <div className="no-scrollbar mb-3 flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs sm:inline-flex">
@@ -1989,8 +1994,8 @@ export default function RoomPage() {
             </div>
           )}
 
-          {/* 1-4 Panel Collaborative Grid (scales from 320px phone -> 4K/TV) */}
-          <div className="mx-auto max-w-6xl space-y-4 pb-20 3xl:max-w-[1520px] 4xl:max-w-[1840px] 5xl:max-w-[2300px]">
+          {/* 1-4 Panel Collaborative Grid (scales from 320px phone -> 4K/TV, independent scrollbars per panel) */}
+          <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 3xl:max-w-[1520px] 4xl:max-w-[1840px] 5xl:max-w-[2300px]">
             {isScreenShareActive && (
               lowDataMode && !isCreator ? (
                 <div className="rounded-xl border border-[#15803D]/30 bg-[#F0FDF4] p-4 text-xs text-[#15803D]">
@@ -2012,8 +2017,14 @@ export default function RoomPage() {
               )
             )}
             {openPrivateFile ? (
-              <div className="flex flex-col overflow-hidden rounded-xl border border-emerald-200 bg-white shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-emerald-900/15 bg-emerald-950 px-3.5 py-2 text-xs text-white">
+              <div
+                className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-xl border shadow-sm ${
+                  store.boardTheme === 'dark'
+                    ? 'border-emerald-800 bg-[#141417]'
+                    : 'border-emerald-200 bg-white'
+                }`}
+              >
+                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-emerald-900/15 bg-emerald-950 px-3.5 py-2 text-xs text-white">
                   <div className="flex items-center gap-2 min-w-0">
                     <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                     <span className="font-semibold">Private Files View</span>
@@ -2030,16 +2041,17 @@ export default function RoomPage() {
                     </label>
                     <button
                       onClick={handleClosePrivateFile}
-                      className="rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181B] hover:bg-emerald-50"
+                      className="cursor-pointer rounded-md bg-white px-2.5 py-1 text-[11px] font-semibold text-[#18181B] hover:bg-emerald-50"
                     >
                       Back to Class View
                     </button>
                   </div>
                 </div>
-                <div className="min-h-[520px] flex-1 overflow-auto">
+                <div className="min-h-0 flex-1 overflow-auto">
                   <UniversalFileSurface
                     url={openPrivateFile.objectUrl}
                     filename={openPrivateFile.file.name}
+                    darkMode={store.boardTheme === 'dark'}
                   />
                 </div>
               </div>

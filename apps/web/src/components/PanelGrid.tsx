@@ -95,6 +95,7 @@ interface PanelGridProps {
 function PanelBodyScrollContainer({
   panelId,
   docId,
+  darkMode,
   isCreator,
   followPresenter,
   syncedScroll,
@@ -103,6 +104,7 @@ function PanelBodyScrollContainer({
 }: {
   panelId: string;
   docId: string;
+  darkMode: boolean;
   isCreator: boolean;
   followPresenter: boolean;
   syncedScroll?: PresenterScrollState;
@@ -126,7 +128,10 @@ function PanelBodyScrollContainer({
   });
 
   return (
-    <div ref={bodyRef} className="relative flex-1 overflow-auto bg-white">
+    <div
+      ref={bodyRef}
+      className={`relative min-h-0 flex-1 overflow-auto ${darkMode ? 'bg-[#141417]' : 'bg-white'}`}
+    >
       {children}
     </div>
   );
@@ -207,13 +212,15 @@ export default function PanelGrid({
 
   const gridClass =
     focusedPanelId || visiblePanels.length === 1
-      ? 'grid-cols-1'
+      ? 'grid-cols-1 grid-rows-1'
       : visiblePanels.length === 2
-      ? 'grid-cols-1 md:grid-cols-2'
-      : 'grid-cols-1 md:grid-cols-2';
+      ? 'grid-cols-1 md:grid-cols-2 grid-rows-1'
+      : 'grid-cols-1 md:grid-cols-2 md:grid-rows-2';
+
+  const isDark = boardTheme === 'dark';
 
   return (
-    <div className={`grid gap-3 h-full ${gridClass}`}>
+    <div className={`grid h-full min-h-0 flex-1 gap-3 ${gridClass}`}>
       {visiblePanels.map((panel, idx) => {
         const doc = documents.find((d) => d.id === panel.docId) ?? documents[0];
         if (!doc) return null;
@@ -225,10 +232,16 @@ export default function PanelGrid({
         return (
           <div
             key={panel.panelId}
-            className={`${mobileVisibilityClass} flex-col overflow-hidden rounded-xl border border-[#E2DFD7] bg-white shadow-xs min-h-[320px]`}
+            className={`${mobileVisibilityClass} h-full min-h-0 flex-col overflow-hidden rounded-xl border shadow-xs ${
+              isDark ? 'border-zinc-800 bg-[#141417] text-zinc-100' : 'border-[#E2DFD7] bg-white text-[#18181B]'
+            }`}
           >
             {/* Panel Header */}
-            <div className="flex items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
+            <div
+              className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
+                isDark ? 'border-zinc-800 bg-[#1B1B20]' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+              }`}
+            >
               <div className="flex items-center gap-2 min-w-0">
                 {isCreator ? (
                   <select
@@ -351,6 +364,7 @@ export default function PanelGrid({
             <PanelBodyScrollContainer
               panelId={panel.panelId}
               docId={doc.id}
+              darkMode={isDark}
               isCreator={isCreator}
               followPresenter={followPresenter}
               syncedScroll={presenterScrolls[panel.panelId]}
@@ -363,6 +377,7 @@ export default function PanelGrid({
                   url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                   filename={doc.title}
                   pageNumber={panel.page}
+                  darkMode={isDark}
                   isCreator={isCreator}
                   followPresenter={followPresenter}
                   syncedScroll={
@@ -389,6 +404,7 @@ export default function PanelGrid({
                     <PdfSurface
                       url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                       pageNumber={panel.page}
+                      darkMode={isDark}
                       onPageCount={getPageCountHandler(doc.id)}
                     />
                   ) : doc.kind === 'image' && doc.r2_key ? (
@@ -398,7 +414,7 @@ export default function PanelGrid({
                     />
                   ) : (
                     <div
-                      className="relative h-[460px] w-full transition-colors duration-200"
+                      className="relative min-h-[600px] h-full w-full transition-colors duration-200"
                       style={getWhiteboardSurfaceStyle(boardTheme, boardTemplate)}
                     >
                       {boardTemplate === 'cornell' && (

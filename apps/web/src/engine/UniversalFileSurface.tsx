@@ -37,6 +37,7 @@ interface UniversalFileSurfaceProps {
   url: string;
   filename: string;
   pageNumber?: number;
+  darkMode?: boolean;
   isCreator?: boolean;
   followPresenter?: boolean;
   syncedScroll?: ScrollSyncTarget;
@@ -199,6 +200,7 @@ export default function UniversalFileSurface({
   url,
   filename,
   pageNumber = 1,
+  darkMode = false,
   isCreator = false,
   followPresenter = false,
   syncedScroll,
@@ -564,27 +566,39 @@ export default function UniversalFileSurface({
 
   if (kind === 'pdf') {
     return (
-      <div className="flex h-full min-h-[480px] flex-col bg-white">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
+      <div className={`flex h-full min-h-[480px] flex-col ${darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-white text-[#18181B]'}`}>
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
+            darkMode ? 'border-zinc-800 bg-[#1B1B20]' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+          }`}
+        >
           <div className="flex items-center gap-2 min-w-0">
             <FileText className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
-            <span className="rounded bg-[#E2DFD7]/70 px-1.5 py-0.5 text-[10px] font-bold text-[#18181B]">
+            <span
+              className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                darkMode ? 'bg-zinc-800 text-zinc-100' : 'bg-[#E2DFD7]/70 text-[#18181B]'
+              }`}
+            >
               PDF
             </span>
-            <span className="truncate font-medium text-[#18181B]">{filename}</span>
+            <span className="truncate font-medium">{filename}</span>
           </div>
           <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 text-[#52525B]">
+            <div className="flex items-center gap-1">
               <button
                 type="button"
                 disabled={pdfPage <= 1}
                 onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
                 title="Previous page"
-                className="cursor-pointer rounded border border-[#E2DFD7] bg-white p-1 hover:bg-[#F1EFEA] disabled:opacity-40"
+                className={`cursor-pointer rounded border p-1 disabled:opacity-40 ${
+                  darkMode
+                    ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                    : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
+                }`}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[64px] text-center font-medium text-[#18181B]">
+              <span className="min-w-[64px] text-center font-medium">
                 Page {pdfPage} / {pdfTotalPages}
               </span>
               <button
@@ -592,7 +606,11 @@ export default function UniversalFileSurface({
                 disabled={pdfPage >= pdfTotalPages}
                 onClick={() => setPdfPage((p) => Math.min(pdfTotalPages, p + 1))}
                 title="Next page"
-                className="cursor-pointer rounded border border-[#E2DFD7] bg-white p-1 hover:bg-[#F1EFEA] disabled:opacity-40"
+                className={`cursor-pointer rounded border p-1 disabled:opacity-40 ${
+                  darkMode
+                    ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                    : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
+                }`}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
@@ -606,10 +624,11 @@ export default function UniversalFileSurface({
             </a>
           </div>
         </div>
-        <div className="flex-1 overflow-auto">
+        <div className="flex-1 min-h-0 overflow-auto">
           <PdfSurface
             url={url}
             pageNumber={pdfPage}
+            darkMode={darkMode}
             onPageCount={(count) => {
               setPdfTotalPages(Math.max(1, count));
               setPdfPage((p) => Math.min(Math.max(1, p), Math.max(1, count)));
@@ -622,7 +641,11 @@ export default function UniversalFileSurface({
 
   if (kind === 'image') {
     return (
-      <div className="flex min-h-[420px] flex-col items-center justify-center bg-[#F8F7F4] p-4">
+      <div
+        className={`flex min-h-[420px] flex-col items-center justify-center p-4 ${
+          darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-[#F8F7F4] text-[#18181B]'
+        }`}
+      >
         <img
           src={url}
           alt={filename}
@@ -751,8 +774,16 @@ export default function UniversalFileSurface({
 
   // Interactive Viewer + In-Place Editor for Code, JSON, XML/Markup, CSV/XLSX, and DOCX
   return (
-    <div className="flex h-full min-h-[460px] flex-col bg-white">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
+    <div
+      className={`flex h-full min-h-[420px] flex-col ${
+        darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-white text-[#18181B]'
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
+          darkMode ? 'border-zinc-800 bg-[#1B1B20]' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+        }`}
+      >
         <div className="flex items-center gap-2 min-w-0">
           {kind === 'xlsx' || kind === 'csv' ? (
             <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
@@ -963,6 +994,7 @@ export default function UniversalFileSurface({
             title={filename}
             sandbox=""
             srcDoc={docxHtml}
+            style={darkMode ? { filter: 'invert(0.88) hue-rotate(180deg)' } : undefined}
             className="h-[520px] w-full flex-1 border-0 bg-white"
           />
         )
@@ -1034,7 +1066,9 @@ export default function UniversalFileSurface({
             scheduleSync({ isTable: false, textContent: val });
           }}
           spellCheck={false}
-          className="min-h-[480px] w-full flex-1 resize-none border-0 bg-[#FAFAFA] p-4 font-mono text-xs leading-relaxed text-[#18181B] focus:outline-none"
+          className={`min-h-[420px] w-full flex-1 resize-none border-0 p-4 font-mono text-xs leading-relaxed focus:outline-none ${
+            darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-[#FAFAFA] text-[#18181B]'
+          }`}
         />
       ) : isWebPreview && showWebPreview ? (
         <iframe
@@ -1059,7 +1093,12 @@ export default function UniversalFileSurface({
           )}
         </div>
       ) : isMarkdown && renderMarkdown ? (
-        <div ref={scrollRef} className="flex-1 space-y-2 overflow-auto bg-white p-5 text-sm leading-relaxed text-[#18181B]">
+        <div
+          ref={scrollRef}
+          className={`flex-1 space-y-2 overflow-auto p-5 text-sm leading-relaxed ${
+            darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-white text-[#18181B]'
+          }`}
+        >
           {textContent.split('\n').map((line, i) => {
             if (line.startsWith('### ')) {
               return (
@@ -1099,7 +1138,12 @@ export default function UniversalFileSurface({
           })}
         </div>
       ) : (
-        <div ref={scrollRef} className="flex-1 overflow-auto bg-[#FAFAFA] p-3 font-mono text-xs leading-relaxed text-[#18181B]">
+        <div
+          ref={scrollRef}
+          className={`flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed ${
+            darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-[#FAFAFA] text-[#18181B]'
+          }`}
+        >
           {textContent.split('\n').map((line, i) => (
             <div key={i} className="flex gap-3">
               <span className="w-9 shrink-0 select-none text-right text-[10px] text-[#A1A1AA]">

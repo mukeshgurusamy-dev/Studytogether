@@ -10,10 +10,11 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
 interface PdfSurfaceProps {
   url: string;
   pageNumber: number;
+  darkMode?: boolean;
   onPageCount?: (count: number) => void;
 }
 
-export default function PdfSurface({ url, pageNumber, onPageCount }: PdfSurfaceProps) {
+export default function PdfSurface({ url, pageNumber, darkMode = false, onPageCount }: PdfSurfaceProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -97,5 +98,11 @@ export default function PdfSurface({ url, pageNumber, onPageCount }: PdfSurfaceP
     );
   }
 
-  return <canvas ref={canvasRef} className="block w-full rounded bg-white shadow-xs" />;
+  return (
+    <canvas
+      ref={canvasRef}
+      style={darkMode ? { filter: 'invert(0.88) hue-rotate(180deg)' } : undefined}
+      className={`block w-full rounded shadow-xs ${darkMode ? 'bg-[#141417]' : 'bg-white'}`}
+    />
+  );
 }
