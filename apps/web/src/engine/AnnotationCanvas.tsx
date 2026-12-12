@@ -3,6 +3,7 @@ import RBush from 'rbush';
 import { ROOM_LIMITS } from '@studytogether/shared';
 import { useRoomStore, type RoomOperation } from '../store/useRoomStore';
 import { renderNormalizedStrokeToCanvas, type NormalizedPoint } from './ink-utils';
+import { resolveDrawableOperations } from './op-resolver';
 
 interface SpatialOpItem {
   minX: number;
@@ -22,7 +23,7 @@ interface AnnotationCanvasProps {
     docId: string;
     docVersion: number;
     page: number;
-    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase';
+    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase' | 'move' | 'edit_text';
     payload: unknown;
   }) => void;
   onMoveOp?: (opId: string, dx: number, dy: number) => void;
@@ -76,6 +77,15 @@ export default function AnnotationCanvas({
   const boardTheme = useRoomStore((s) => s.boardTheme);
   const [sizeVersion, setSizeVersion] = useState(0);
   const [localDraggingOpId, setLocalDraggingOpId] = useState<string | null>(null);
+  const [textEditor, setTextEditor] = useState<{
+    mode: 'create' | 'edit';
+    targetOpId?: string;
+    x: number;
+    y: number;
+    value: string;
+    color: string;
+    fontSize: number;
+  } | null>(null);
 
   // Keep static & active canvases 1:1 pixel-exact whenever container resizes (e.g. image/PDF load)
   useEffect(() => {
@@ -157,22 +167,17 @@ export default function AnnotationCanvas({
 
     const tree = new RBush<SpatialOpItem>();
     const opMap = new Map<string, RoomOperation>();
-    const erasedIds = new Set<string>();
-    for (const op of pageOps) {
-      if (op.kind === 'erase') {
-        const ids = (op.payload as { targetOpIds?: string[] })?.targetOpIds ?? [];
-        ids.forEach((id) => erasedIds.add(id));
-      }
-    }
+    const resolvedOps = resolveDrawableOperations(pageOps);
 
     const isDarkWb = boardTheme === 'dark' && docId.startsWith('wb-');
     const adaptColor = (c: string) =>
       isDarkWb && c.toUpperCase() === '#18181B' ? '#F4F4F5' : c;
 
-    for (const op of pageOps) {
-      if (op.kind === 'erase' || erasedIds.has(op.opId)) continue;
+    for (const op of resolvedOps) {
       opMap.set(op.opId, op);
-      const isHiddenDuringDrag = hiddenDraggingOpIds.has(op.opId);
+      const isHiddenDuringDrag =
+        hiddenDraggingOpIds.has(op.opId) ||
+        (textEditor?.mode === 'edit' && textEditor.targetOpId === op.opId);
       if (op.kind === 'stroke' || op.kind === 'highlighter') {
         const p = op.payload as { points: NormalizedPoint[]; color: string; size: number };
         if (!isHiddenDuringDrag) {
@@ -267,7 +272,7 @@ export default function AnnotationCanvas({
     }
     rbushRef.current = tree;
     pageOpsMapRef.current = opMap;
-  }, [pageOps, docId, docVersion, page, sizeVersion, boardTheme, hiddenDraggingOpIds]);
+  }, [pageOps, docId, docVersion, page, sizeVersion, boardTheme, hiddenDraggingOpIds, textEditor]);
 
   // Active 120Hz pointer loop
   useEffect(() => {
@@ -607,30 +612,15 @@ export default function AnnotationCanvas({
         shapeStartRef.current = { x: pt[0], y: pt[1] };
         shapeEndRef.current = { x: pt[0], y: pt[1] };
       } else if (tool === 'text') {
-        const text = window.prompt('Enter label text:');
-        if (text && text.trim()) {
-          const { color, me } = useRoomStore.getState();
-          const opId = crypto.randomUUID();
-          const payload = { x: pt[0], y: pt[1], text: text.trim(), color, fontSize: 16 };
-          useRoomStore.getState().addOperation({
-            seq: -1,
-            opId,
-            authorId: me?.id ?? 'me',
-            docId,
-            docVersion,
-            page,
-            kind: 'text',
-            payload,
-          });
-          onCommitOpRef.current({
-            opId,
-            docId,
-            docVersion,
-            page,
-            kind: 'text',
-            payload,
-          });
-        }
+        const { color } = useRoomStore.getState();
+        setTextEditor({
+          mode: 'create',
+          x: pt[0],
+          y: pt[1],
+          value: '',
+          color,
+          fontSize: 16,
+        });
       }
     };
 
@@ -704,42 +694,44 @@ export default function AnnotationCanvas({
         draggingOpRef.current = null;
         setLocalDraggingOpId(null);
         onLiveDrawRef.current?.('clear');
-        if (Math.hypot(dx, dy) > 0.002) {
-          const clamp = (v: number) => Math.min(1, Math.max(0, v));
-          let nextPayload: unknown = op.payload;
-          if (op.kind === 'stroke' || op.kind === 'highlighter') {
-            const p = op.payload as { points: NormalizedPoint[]; color: string; size: number };
-            nextPayload = {
-              ...p,
-              points: p.points.map(([x, y, pr]) => [clamp(x + dx), clamp(y + dy), pr]),
-            };
-          } else if (op.kind === 'shape') {
-            const s = op.payload as {
-              shape: 'rect' | 'arrow';
-              x1: number;
-              y1: number;
-              x2: number;
-              y2: number;
-              color: string;
-              size: number;
-            };
-            nextPayload = {
-              ...s,
-              x1: clamp(s.x1 + dx),
-              y1: clamp(s.y1 + dy),
-              x2: clamp(s.x2 + dx),
-              y2: clamp(s.y2 + dy),
-            };
-          } else if (op.kind === 'text') {
-            const t = op.payload as { x: number; y: number; text: string; color: string; fontSize: number };
-            nextPayload = {
-              ...t,
-              x: clamp(t.x + dx),
-              y: clamp(t.y + dy),
-            };
-          }
-          useRoomStore.getState().updateOperationPayload(op.opId, nextPayload);
-          onMoveOpRef.current?.(op.opId, dx, dy);
+        if (Math.hypot(dx, dy) > 0.004) {
+          const moveOpId = crypto.randomUUID();
+          const movePayload = { targetOpId: op.opId, dx, dy };
+          useRoomStore.getState().addOperation({
+            seq: -1,
+            opId: moveOpId,
+            authorId: useRoomStore.getState().me?.id ?? 'me',
+            docId,
+            docVersion,
+            page,
+            kind: 'move',
+            payload: movePayload,
+          });
+          onCommitOpRef.current({
+            opId: moveOpId,
+            docId,
+            docVersion,
+            page,
+            kind: 'move',
+            payload: movePayload,
+          });
+        } else if (op.kind === 'text') {
+          const t = op.payload as {
+            x: number;
+            y: number;
+            text: string;
+            color: string;
+            fontSize: number;
+          };
+          setTextEditor({
+            mode: 'edit',
+            targetOpId: op.opId,
+            x: t.x,
+            y: t.y,
+            value: t.text,
+            color: t.color,
+            fontSize: t.fontSize,
+          });
         }
         return;
       }
@@ -839,6 +831,106 @@ export default function AnnotationCanvas({
     >
       <canvas ref={staticCanvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
       <canvas ref={activeCanvasRef} className={`absolute inset-0 h-full w-full ${cursorClass}`} />
+
+      {/* Inline Text Label Creator / Editor */}
+      {textEditor && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = textEditor.value.trim();
+            if (trimmed) {
+              const { me } = useRoomStore.getState();
+              const opId = crypto.randomUUID();
+              if (textEditor.mode === 'create') {
+                const payload = {
+                  x: textEditor.x,
+                  y: textEditor.y,
+                  text: trimmed,
+                  color: textEditor.color,
+                  fontSize: textEditor.fontSize,
+                };
+                useRoomStore.getState().addOperation({
+                  seq: -1,
+                  opId,
+                  authorId: me?.id ?? 'me',
+                  docId,
+                  docVersion,
+                  page,
+                  kind: 'text',
+                  payload,
+                });
+                onCommitOpRef.current({
+                  opId,
+                  docId,
+                  docVersion,
+                  page,
+                  kind: 'text',
+                  payload,
+                });
+              } else if (textEditor.targetOpId) {
+                const payload = {
+                  targetOpId: textEditor.targetOpId,
+                  text: trimmed,
+                };
+                useRoomStore.getState().addOperation({
+                  seq: -1,
+                  opId,
+                  authorId: me?.id ?? 'me',
+                  docId,
+                  docVersion,
+                  page,
+                  kind: 'edit_text',
+                  payload,
+                });
+                onCommitOpRef.current({
+                  opId,
+                  docId,
+                  docVersion,
+                  page,
+                  kind: 'edit_text',
+                  payload,
+                });
+              }
+            }
+            setTextEditor(null);
+          }}
+          style={{
+            left: `${Math.min(82, Math.max(2, textEditor.x * 100))}%`,
+            top: `${Math.min(90, Math.max(4, textEditor.y * 100))}%`,
+          }}
+          className="pointer-events-auto absolute z-40 flex -translate-y-1/2 items-center gap-1 rounded-lg border border-[#2563EB] bg-white p-1 shadow-lg"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <input
+            autoFocus
+            value={textEditor.value}
+            onChange={(e) =>
+              setTextEditor((prev) => (prev ? { ...prev, value: e.target.value } : null))
+            }
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setTextEditor(null);
+              }
+            }}
+            placeholder={textEditor.mode === 'edit' ? 'Edit label...' : 'Type label...'}
+            className="w-44 rounded px-2 py-1 text-xs font-medium text-[#18181B] focus:outline-none"
+          />
+          <button
+            type="submit"
+            className="cursor-pointer rounded bg-[#2563EB] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+          >
+            Save
+          </button>
+          <button
+            type="button"
+            onClick={() => setTextEditor(null)}
+            className="cursor-pointer rounded px-1.5 py-1 text-[11px] text-[#52525B] hover:bg-[#F1EFEA]"
+          >
+            Cancel
+          </button>
+        </form>
+      )}
 
       {/* Spatial Question Pins */}
       {pageQuestions.map((q, idx) => (

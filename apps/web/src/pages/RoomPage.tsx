@@ -29,6 +29,7 @@ import {
   PenTool,
   Plus,
   Radio,
+  Redo2,
   Sparkles,
   Square,
   StickyNote,
@@ -305,6 +306,10 @@ export default function RoomPage() {
             break;
           case 'OP_UNDONE':
             s.markOpUndone(msg.opId);
+            break;
+          case 'OP_REDONE':
+            lastSeenSeqRef.current = Math.max(lastSeenSeqRef.current, msg.op.seq ?? 0);
+            s.addOperation(msg.op);
             break;
           case 'OP_MOVED':
             s.updateOperationPayload(msg.opId, msg.payload);
@@ -629,7 +634,16 @@ export default function RoomPage() {
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        sendWs({ type: 'OP_UNDO' });
+        if (e.shiftKey) {
+          sendWs({ type: 'OP_REDO' });
+        } else {
+          sendWs({ type: 'OP_UNDO' });
+        }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        sendWs({ type: 'OP_REDO' });
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1799,9 +1813,16 @@ export default function RoomPage() {
               <button
                 onClick={() => sendWs({ type: 'OP_UNDO' })}
                 title="Undo my last action (Ctrl+Z)"
-                className="ml-1 rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
+                className="ml-1 cursor-pointer rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
               >
                 <Undo2 className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => sendWs({ type: 'OP_REDO' })}
+                title="Redo my last undone action (Ctrl+Y / Ctrl+Shift+Z)"
+                className="cursor-pointer rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
+              >
+                <Redo2 className="h-4 w-4" />
               </button>
               <div className="mx-1 h-4 w-px bg-[#E2DFD7]" />
               <select

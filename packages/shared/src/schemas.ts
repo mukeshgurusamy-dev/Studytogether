@@ -52,6 +52,8 @@ export const OperationKindSchema = z.enum([
   'text',
   'shape',
   'erase',
+  'move',
+  'edit_text',
 ]);
 export type OperationKind = z.infer<typeof OperationKindSchema>;
 

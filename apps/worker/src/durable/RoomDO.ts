@@ -692,6 +692,11 @@ export class RoomDO extends DurableObject<Env> {
           );
           return;
         }
+        // Starting a new edit clears this author's redo branch
+        this.sql.exec(
+          'DELETE FROM operations WHERE author_id = ? AND undone = 1',
+          sender.id
+        );
         const now = Date.now();
         const res = this.sql.exec(
           `INSERT OR IGNORE INTO operations (op_id, author_id, doc_id, doc_version, page, kind, payload_json, undone, created_at)
@@ -739,6 +744,48 @@ export class RoomDO extends DurableObject<Env> {
             type: 'OP_UNDONE',
             opId: lastOp[0].op_id,
             seq: lastOp[0].seq,
+          });
+        }
+        break;
+      }
+      case 'OP_REDO': {
+        if (!sender.can_edit) return;
+        const nextRedo = this.sql
+          .exec<{
+            seq: number;
+            op_id: string;
+            author_id: string;
+            doc_id: string;
+            doc_version: number;
+            page: number;
+            kind: string;
+            payload_json: string;
+          }>(
+            'SELECT seq, op_id, author_id, doc_id, doc_version, page, kind, payload_json FROM operations WHERE author_id = ? AND undone = 1 ORDER BY seq ASC LIMIT 1',
+            sender.id
+          )
+          .toArray();
+        if (nextRedo.length > 0) {
+          const row = nextRedo[0];
+          this.sql.exec('UPDATE operations SET undone = 0 WHERE seq = ?', row.seq);
+          let payload: unknown = {};
+          try {
+            payload = JSON.parse(row.payload_json);
+          } catch {
+            // ignore
+          }
+          this.broadcastAdmitted({
+            type: 'OP_REDONE',
+            op: {
+              seq: row.seq,
+              opId: row.op_id,
+              authorId: row.author_id,
+              docId: row.doc_id,
+              docVersion: row.doc_version,
+              page: row.page,
+              kind: row.kind,
+              payload,
+            },
           });
         }
         break;

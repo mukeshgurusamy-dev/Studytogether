@@ -66,7 +66,7 @@ interface PanelGridProps {
     docId: string;
     docVersion: number;
     page: number;
-    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase';
+    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase' | 'move' | 'edit_text';
     payload: unknown;
   }) => void;
   onMoveOp?: (opId: string, dx: number, dy: number) => void;

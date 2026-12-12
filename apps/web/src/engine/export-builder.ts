@@ -1,6 +1,7 @@
 import { getStroke } from 'perfect-freehand';
 import { getBookmarksForRoom, getPrivateNotesForRoom } from '../lib/offline-db';
 import { getSvgPathFromStroke, type NormalizedPoint } from './ink-utils';
+import { resolveDrawableOperations } from './op-resolver';
 
 export interface ExportSnapshot {
   roomTitle: string;
@@ -126,26 +127,32 @@ export async function buildAnnotatedNotesPdf(
       }
 
       const { width, height } = page.getSize();
-      const ops = snapshot.operations.filter(
+      const rawOps = snapshot.operations.filter(
         (o) => o.doc_id === doc.id && o.doc_version === doc.version && o.page === p
       );
-
-      const erasedIds = new Set<string>();
-      for (const op of ops) {
-        if (op.kind === 'erase') {
-          try {
-            const pObj = JSON.parse(op.payload_json) as { targetOpIds?: string[] };
-            pObj.targetOpIds?.forEach((id) => erasedIds.add(id));
-          } catch {
-            // ignore malformed erase payload
-          }
+      const parsedOps = rawOps.map((o) => {
+        let payload: unknown = {};
+        try {
+          payload = JSON.parse(o.payload_json);
+        } catch {
+          // ignore malformed op payload
         }
-      }
+        return {
+          seq: o.seq,
+          opId: o.op_id,
+          authorId: '',
+          docId: o.doc_id,
+          docVersion: o.doc_version,
+          page: o.page,
+          kind: o.kind,
+          payload,
+        };
+      });
+      const resolvedOps = resolveDrawableOperations(parsedOps);
 
-      for (const op of ops) {
-        if (op.kind === 'erase' || erasedIds.has(op.op_id)) continue;
+      for (const op of resolvedOps) {
         if (op.kind === 'stroke' || op.kind === 'highlighter') {
-          const payload = JSON.parse(op.payload_json) as {
+          const payload = op.payload as {
             points: NormalizedPoint[];
             color: string;
             size: number;
@@ -171,7 +178,7 @@ export async function buildAnnotatedNotesPdf(
             });
           }
         } else if (op.kind === 'shape') {
-          const s = JSON.parse(op.payload_json) as {
+          const s = op.payload as {
             shape: 'rect' | 'arrow';
             x1: number;
             y1: number;
@@ -203,7 +210,7 @@ export async function buildAnnotatedNotesPdf(
             });
           }
         } else if (op.kind === 'text') {
-          const t = JSON.parse(op.payload_json) as {
+          const t = op.payload as {
             x: number;
             y: number;
             text: string;

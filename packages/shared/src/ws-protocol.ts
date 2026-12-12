@@ -37,6 +37,9 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('OP_UNDO'),
   }),
   z.object({
+    type: z.literal('OP_REDO'),
+  }),
+  z.object({
     type: z.literal('OP_MOVE'),
     opId: z.string().min(1),
     dx: z.number().min(-1).max(1),
