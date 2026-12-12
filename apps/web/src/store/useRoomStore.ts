@@ -215,6 +215,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         activePage: pPage,
         presenterPanelCount: pCount,
         presenterPanels: pPanels.map((p) => ({ ...p })),
+        boardTemplate: (s.boardTemplate as BoardTemplate) ?? 'blank',
         presenterDocId: pDocId,
         presenterPage: pPage,
         operations: (s.operations ?? []).map((o: any) => ({

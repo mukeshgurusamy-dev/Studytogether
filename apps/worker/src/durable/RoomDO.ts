@@ -561,6 +561,7 @@ export class RoomDO extends DurableObject<Env> {
       documents,
       docEdits,
       layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
+      boardTemplate: this.getMeta('state:boardTemplate') ?? 'blank',
       presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
       screenShare: screenShareRaw ? JSON.parse(screenShareRaw) : { active: false },
       timer: timerRaw
@@ -883,6 +884,47 @@ export class RoomDO extends DurableObject<Env> {
         const layout = { panelCount: msg.panelCount, panels: msg.panels };
         this.setMeta('layout', JSON.stringify(layout));
         this.broadcastAdmitted({ type: 'LAYOUT_UPDATED', layout });
+        break;
+      }
+      case 'BOARD_TEMPLATE_SET': {
+        if (sender.role === 'creator') {
+          this.setMeta('state:boardTemplate', msg.template);
+          this.broadcastAdmitted({
+            type: 'BOARD_TEMPLATE_UPDATED',
+            template: msg.template,
+            actorName: attachment.displayName,
+          });
+        } else if (sender.can_edit) {
+          this.broadcastToRole('creator', {
+            type: 'BOARD_TEMPLATE_REQUESTED',
+            template: msg.template,
+            requesterId: sender.id,
+            requesterName: attachment.displayName,
+          });
+          ws.send(
+            JSON.stringify({
+              type: 'BOARD_TEMPLATE_PENDING',
+              template: msg.template,
+            })
+          );
+        }
+        break;
+      }
+      case 'BOARD_TEMPLATE_DECIDE': {
+        if (sender.role !== 'creator') return;
+        if (msg.approved) {
+          this.setMeta('state:boardTemplate', msg.template);
+          this.broadcastAdmitted({
+            type: 'BOARD_TEMPLATE_UPDATED',
+            template: msg.template,
+            actorName: attachment.displayName,
+          });
+        } else {
+          this.sendToParticipant(msg.requesterId, {
+            type: 'BOARD_TEMPLATE_DECLINED',
+            template: msg.template,
+          });
+        }
         break;
       }
       case 'DELETE_DOCUMENT': {

@@ -208,6 +208,16 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     type: z.literal('POLL_CLOSE'),
     pollId: z.string().min(1),
   }),
+  z.object({
+    type: z.literal('BOARD_TEMPLATE_SET'),
+    template: z.enum(['blank', 'dot', 'grid', 'ruled', 'cornell']),
+  }),
+  z.object({
+    type: z.literal('BOARD_TEMPLATE_DECIDE'),
+    template: z.enum(['blank', 'dot', 'grid', 'ruled', 'cornell']),
+    requesterId: z.string().min(1),
+    approved: z.boolean(),
+  }),
 ]);
 
 export type ClientWsMessage = z.infer<typeof ClientWsMessageSchema>;

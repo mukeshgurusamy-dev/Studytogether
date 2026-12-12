@@ -139,6 +139,11 @@ export default function RoomPage() {
   openPrivateFileRef.current = openPrivateFile;
   const [remoteCursors, setRemoteCursors] = useState<Record<string, RemoteCursorState>>({});
   const [editRequest, setEditRequest] = useState<{ participantId: string; displayName: string } | null>(null);
+  const [templateRequest, setTemplateRequest] = useState<{
+    requesterId: string;
+    requesterName: string;
+    template: 'blank' | 'dot' | 'grid' | 'ruled' | 'cornell';
+  } | null>(null);
   const [speakingQueue, setSpeakingQueue] = useState<Array<{ participantId: string; displayName: string; skipped: boolean }>>([]);
   const [autoAdmit, setAutoAdmit] = useState(false);
   const [lowDataMode, setLowDataMode] = useState(false);
@@ -377,6 +382,44 @@ export default function RoomPage() {
             break;
           case 'LAYOUT_UPDATED':
             s.applyPresenterLayout(msg.layout);
+            break;
+          case 'BOARD_TEMPLATE_UPDATED':
+            s.setBoardTemplate(msg.template);
+            break;
+          case 'BOARD_TEMPLATE_REQUESTED':
+            setTemplateRequest({
+              requesterId: msg.requesterId,
+              requesterName: msg.requesterName,
+              template: msg.template,
+            });
+            pushToast(
+              {
+                kind: 'waiting',
+                title: `${msg.requesterName} requested board style`,
+                body: `Wants to switch the shared board to "${msg.template}".`,
+              },
+              'high'
+            );
+            break;
+          case 'BOARD_TEMPLATE_PENDING':
+            pushToast(
+              {
+                kind: 'info',
+                title: 'Board style request sent',
+                body: `Waiting for creator to approve "${msg.template}" layout.`,
+              },
+              'normal'
+            );
+            break;
+          case 'BOARD_TEMPLATE_DECLINED':
+            pushToast(
+              {
+                kind: 'info',
+                title: 'Board style request declined',
+                body: `Creator kept the current board style.`,
+              },
+              'normal'
+            );
             break;
           case 'VIDEO_SYNCED':
             setVideoSyncMap((prev) => ({
@@ -1510,6 +1553,22 @@ export default function RoomPage() {
             )}
 
             <button
+              onClick={() => store.setBoardTheme(store.boardTheme === 'dark' ? 'paper' : 'dark')}
+              className={`inline-flex h-8 cursor-pointer items-center justify-center rounded-md border px-2 text-xs font-medium ${
+                store.boardTheme === 'dark'
+                  ? 'border-zinc-700 bg-[#18181B] text-amber-300'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+              }`}
+              title={
+                store.boardTheme === 'dark'
+                  ? 'Switch to Light Mode (personal view)'
+                  : 'Switch to Dark Mode (personal view)'
+              }
+            >
+              {store.boardTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+            </button>
+
+            <button
               onClick={() => setNotifMuted((m) => !m)}
               className={`inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium ${
                 notifMuted
@@ -1763,6 +1822,44 @@ export default function RoomPage() {
           </div>
         </div>
       )}
+      {templateRequest && isCreator && (
+        <div className="flex items-center justify-between border-b border-[#E2DFD7] bg-[#EFF6FF] px-4 py-1.5 text-xs text-[#18181B]">
+          <span>
+            <strong>{templateRequest.requesterName}</strong> wants to switch the shared board to{' '}
+            <strong className="capitalize">{templateRequest.template}</strong>.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                sendWs({
+                  type: 'BOARD_TEMPLATE_DECIDE',
+                  requesterId: templateRequest.requesterId,
+                  template: templateRequest.template,
+                  approved: true,
+                });
+                setTemplateRequest(null);
+              }}
+              className="cursor-pointer rounded bg-[#15803D] px-2.5 py-0.5 font-semibold text-white hover:bg-emerald-700"
+            >
+              Approve
+            </button>
+            <button
+              onClick={() => {
+                sendWs({
+                  type: 'BOARD_TEMPLATE_DECIDE',
+                  requesterId: templateRequest.requesterId,
+                  template: templateRequest.template,
+                  approved: false,
+                });
+                setTemplateRequest(null);
+              }}
+              className="cursor-pointer text-[#52525B] hover:text-[#18181B]"
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
       {store.bannerNotice && (
         <div className="flex items-center justify-between bg-[#FFFBEB] px-4 py-1.5 text-xs text-[#B45309] border-b border-[#E2DFD7]">
           <span>{store.bannerNotice}</span>
@@ -1827,8 +1924,18 @@ export default function RoomPage() {
               <div className="mx-1 h-4 w-px bg-[#E2DFD7]" />
               <select
                 value={store.boardTemplate}
-                onChange={(e) => store.setBoardTemplate(e.target.value as any)}
-                title="Whiteboard paper template"
+                onChange={(e) => {
+                  const nextTemplate = e.target.value as 'blank' | 'dot' | 'grid' | 'ruled' | 'cornell';
+                  if (isCreator) {
+                    store.setBoardTemplate(nextTemplate);
+                  }
+                  sendWs({ type: 'BOARD_TEMPLATE_SET', template: nextTemplate });
+                }}
+                title={
+                  isCreator
+                    ? 'Shared whiteboard paper template'
+                    : 'Request shared whiteboard paper template (requires creator approval)'
+                }
                 className="rounded border border-[#E2DFD7] bg-[#F8F7F4] px-2 py-1 text-[11px] font-medium text-[#18181B]"
               >
                 <option value="blank">Blank</option>
