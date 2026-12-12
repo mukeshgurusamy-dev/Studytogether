@@ -247,10 +247,18 @@ export default function PanelGrid({
                   <select
                     value={doc.id}
                     onChange={(e) => onChangePanelDoc(panel.panelId, e.target.value, 1)}
-                    className="rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-xs font-medium truncate max-w-[180px]"
+                    className={`max-w-[180px] truncate rounded border px-2 py-0.5 text-xs font-medium ${
+                      isDark
+                        ? 'border-zinc-700 bg-zinc-900 text-zinc-100 [color-scheme:dark]'
+                        : 'border-[#E2DFD7] bg-white text-[#18181B] [color-scheme:light]'
+                    }`}
                   >
                     {documents.map((d) => (
-                      <option key={d.id} value={d.id}>
+                      <option
+                        key={d.id}
+                        value={d.id}
+                        className={isDark ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}
+                      >
                         {d.kind === 'whiteboard'
                           ? 'Whiteboard'
                           : `${d.kind.toUpperCase()} ${d.slot_index}: ${d.title}`}
@@ -266,7 +274,11 @@ export default function PanelGrid({
                     onClick={() => void runPanelOcr(doc.id, doc.r2_key!)}
                     disabled={ocrProgressMap[doc.id] !== undefined}
                     title="Extract copyable text from this image offline (OCR)"
-                    className="inline-flex items-center gap-1 rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium text-[#2563EB] hover:bg-[#EFF6FF] disabled:opacity-50"
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium disabled:opacity-50 ${
+                      isDark
+                        ? 'border-zinc-700 bg-zinc-900 text-blue-400 hover:bg-zinc-800'
+                        : 'border-[#E2DFD7] bg-white text-[#2563EB] hover:bg-[#EFF6FF]'
+                    }`}
                   >
                     <ScanText className="h-3 w-3" />
                     {ocrProgressMap[doc.id] !== undefined
@@ -278,13 +290,15 @@ export default function PanelGrid({
                 {doc.kind === 'pdf' && (() => {
                   const totalPages = pdfPageCounts[doc.id] ?? Math.max(1, doc.page_count || 1);
                   return (
-                    <div className="flex items-center gap-1 text-[#52525B]">
+                    <div className={`flex items-center gap-1 ${isDark ? 'text-zinc-300' : 'text-[#52525B]'}`}>
                       <button
                         disabled={panel.page <= 1}
                         onClick={() =>
                           onChangePanelDoc(panel.panelId, doc.id, Math.max(1, panel.page - 1))
                         }
-                        className="rounded p-0.5 hover:bg-[#E2DFD7] disabled:opacity-40"
+                        className={`rounded p-0.5 disabled:opacity-40 ${
+                          isDark ? 'hover:bg-zinc-800' : 'hover:bg-[#E2DFD7]'
+                        }`}
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
@@ -300,7 +314,9 @@ export default function PanelGrid({
                             Math.min(totalPages, panel.page + 1)
                           )
                         }
-                        className="rounded p-0.5 hover:bg-[#E2DFD7] disabled:opacity-40"
+                        className={`rounded p-0.5 disabled:opacity-40 ${
+                          isDark ? 'hover:bg-zinc-800' : 'hover:bg-[#E2DFD7]'
+                        }`}
                       >
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -312,7 +328,9 @@ export default function PanelGrid({
               <button
                 onClick={() => onToggleFocus(isFocused ? null : panel.panelId)}
                 title={isFocused ? 'Restore grid' : 'Focus panel'}
-                className="rounded p-1 text-[#52525B] hover:bg-[#E2DFD7]"
+                className={`rounded p-1 ${
+                  isDark ? 'text-zinc-300 hover:bg-zinc-800' : 'text-[#52525B] hover:bg-[#E2DFD7]'
+                }`}
               >
                 {isFocused ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
               </button>

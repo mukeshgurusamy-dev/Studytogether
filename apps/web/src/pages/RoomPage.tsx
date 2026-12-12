@@ -1438,9 +1438,21 @@ export default function RoomPage() {
                   <span className="hidden sm:inline">Host</span>
                 </button>
                 {showHostMenu && (
-                  <div className="absolute right-0 top-10 z-40 w-52 space-y-1.5 rounded-xl border border-[#E2DFD7] bg-white p-2.5 text-xs shadow-lg">
-                    <div className="hidden md:flex items-center justify-between pb-1 border-b border-[#E2DFD7]">
-                      <span className="text-[#52525B]">Grid panels</span>
+                  <div
+                    className={`absolute right-0 top-10 z-40 w-52 space-y-1.5 rounded-xl border p-2.5 text-xs shadow-lg ${
+                      store.boardTheme === 'dark'
+                        ? 'border-zinc-700 bg-zinc-900 text-zinc-100'
+                        : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                    }`}
+                  >
+                    <div
+                      className={`hidden md:flex items-center justify-between border-b pb-1 ${
+                        store.boardTheme === 'dark' ? 'border-zinc-800' : 'border-[#E2DFD7]'
+                      }`}
+                    >
+                      <span className={store.boardTheme === 'dark' ? 'text-zinc-400' : 'text-[#52525B]'}>
+                        Grid panels
+                      </span>
                       <div className="flex gap-1">
                         {[1, 2, 3, 4].map((n) => (
                           <button
@@ -1450,7 +1462,11 @@ export default function RoomPage() {
                               setShowHostMenu(false);
                             }}
                             className={`rounded px-2 py-0.5 font-medium ${
-                              store.panelCount === n ? 'bg-[#18181B] text-white' : 'bg-[#F1EFEA]'
+                              store.panelCount === n
+                                ? 'bg-[#2563EB] text-white'
+                                : store.boardTheme === 'dark'
+                                ? 'bg-zinc-800 text-zinc-200'
+                                : 'bg-[#F1EFEA]'
                             }`}
                           >
                             {n}
@@ -1463,7 +1479,9 @@ export default function RoomPage() {
                         togglePresenterCaptions();
                         setShowHostMenu(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 hover:bg-[#F1EFEA]"
+                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 ${
+                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
                     >
                       <span>Live Captions (CC)</span>
                       <span className="font-semibold text-[#2563EB]">{captionsEnabled ? 'ON' : 'OFF'}</span>
@@ -1473,7 +1491,9 @@ export default function RoomPage() {
                         toggleRecording();
                         setShowHostMenu(false);
                       }}
-                      className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 hover:bg-[#F1EFEA]"
+                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 ${
+                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
                     >
                       <span>Record Session</span>
                       <span className="font-semibold text-[#B91C1C]">{isRecording ? 'STOP' : 'START'}</span>
@@ -1485,7 +1505,9 @@ export default function RoomPage() {
                           else void startScreenShare();
                           setShowHostMenu(false);
                         }}
-                        className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 hover:bg-[#F1EFEA]"
+                        className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 ${
+                          store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                        }`}
                       >
                         <span>Share Screen</span>
                         <span>{isScreenShareActive ? 'Stop' : 'Start'}</span>
@@ -1803,20 +1825,42 @@ export default function RoomPage() {
                   <Plus className="h-3.5 w-3.5" /> Add
                 </button>
                 {showAddMenu && (
-                  <div className="absolute right-0 top-9 z-40 w-44 space-y-1 rounded-xl border border-[#E2DFD7] bg-white p-1.5 text-xs shadow-lg">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                  <div
+                    className={`absolute right-0 top-9 z-40 w-44 space-y-1 rounded-xl border p-1.5 text-xs shadow-lg ${
+                      store.boardTheme === 'dark'
+                        ? 'border-zinc-700 bg-zinc-900 text-zinc-100'
+                        : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                    }`}
+                  >
+                    <label
+                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
+                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
                       <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Upload PDF
                       <input type="file" accept="application/pdf" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'pdf'); }} />
                     </label>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                    <label
+                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
+                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
                       <ImageIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Image
                       <input type="file" accept="image/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'image'); }} />
                     </label>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                    <label
+                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
+                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
                       <VideoIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Video
                       <input type="file" accept="video/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'video'); }} />
                     </label>
-                    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 hover:bg-[#F1EFEA]">
+                    <label
+                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
+                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
                       <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Any Other File
                       <input type="file" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'other'); }} />
                     </label>
@@ -1910,14 +1954,20 @@ export default function RoomPage() {
         >
           {/* Compact Editing Toolbar (scrollable on small phones, crisp on desktop/4K) */}
           {canEdit && (
-            <div className="no-scrollbar mb-3 flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[#E2DFD7] bg-white p-1 shadow-xs sm:inline-flex">
+            <div
+              className={`no-scrollbar mb-2 flex shrink-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border p-1 shadow-xs sm:inline-flex ${
+                store.boardTheme === 'dark'
+                  ? 'border-zinc-800 bg-[#1B1B20] text-zinc-100'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B]'
+              }`}
+            >
               {[
-                { id: 'select', icon: MousePointer2, label: 'Select & Move (Drag objects)' },
+                { id: 'select', icon: MousePointer2, label: 'Select, Move & Edit Text' },
                 { id: 'pen', icon: PenTool, label: 'Pen' },
                 { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
                 { id: 'arrow', icon: ArrowUpRight, label: 'Arrow' },
                 { id: 'rect', icon: Square, label: 'Rectangle' },
-                { id: 'text', icon: Type, label: 'Text label' },
+                { id: 'text', icon: Type, label: 'Text label (click existing label to edit)' },
                 { id: 'eraser', icon: Eraser, label: 'Eraser' },
                 { id: 'laser', icon: Sparkles, label: 'Laser' },
               ].map((t) => (
@@ -1926,38 +1976,60 @@ export default function RoomPage() {
                   onClick={() => store.setTool(t.id as any)}
                   title={t.label}
                   className={`cursor-pointer rounded-md p-2 text-xs ${
-                    store.tool === t.id ? 'bg-[#EFF6FF] text-[#2563EB]' : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                    store.tool === t.id
+                      ? store.boardTheme === 'dark'
+                        ? 'bg-blue-500/20 text-blue-400'
+                        : 'bg-[#EFF6FF] text-[#2563EB]'
+                      : store.boardTheme === 'dark'
+                      ? 'text-zinc-300 hover:bg-zinc-800'
+                      : 'text-[#52525B] hover:bg-[#F1EFEA]'
                   }`}
                 >
                   <t.icon className="h-4 w-4" />
                 </button>
               ))}
-              <div className="mx-1 h-4 w-px bg-[#E2DFD7]" />
-              {['#18181B', '#2563EB', '#DC2626', '#16A34A'].map((c) => (
-                <button
-                  key={c}
-                  onClick={() => store.setColor(c)}
-                  className={`h-5 w-5 rounded-full border ${
-                    store.color === c ? 'ring-2 ring-[#2563EB] ring-offset-1' : 'border-[#E2DFD7]'
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
+              <div className={`mx-1 h-4 w-px ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
+              {['#18181B', '#2563EB', '#DC2626', '#16A34A'].map((c) => {
+                const displayColor =
+                  store.boardTheme === 'dark' && c === '#18181B' ? '#F4F4F5' : c;
+                return (
+                  <button
+                    key={c}
+                    onClick={() => store.setColor(c)}
+                    className={`h-5 w-5 cursor-pointer rounded-full border ${
+                      store.color === c
+                        ? 'ring-2 ring-[#2563EB] ring-offset-1'
+                        : store.boardTheme === 'dark'
+                        ? 'border-zinc-600'
+                        : 'border-[#E2DFD7]'
+                    }`}
+                    style={{ backgroundColor: displayColor }}
+                  />
+                );
+              })}
               <button
                 onClick={() => sendWs({ type: 'OP_UNDO' })}
                 title="Undo my last action (Ctrl+Z)"
-                className="ml-1 cursor-pointer rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
+                className={`ml-1 cursor-pointer rounded-md p-2 ${
+                  store.boardTheme === 'dark'
+                    ? 'text-zinc-300 hover:bg-zinc-800'
+                    : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                }`}
               >
                 <Undo2 className="h-4 w-4" />
               </button>
               <button
                 onClick={() => sendWs({ type: 'OP_REDO' })}
                 title="Redo my last undone action (Ctrl+Y / Ctrl+Shift+Z)"
-                className="cursor-pointer rounded-md p-2 text-[#52525B] hover:bg-[#F1EFEA]"
+                className={`cursor-pointer rounded-md p-2 ${
+                  store.boardTheme === 'dark'
+                    ? 'text-zinc-300 hover:bg-zinc-800'
+                    : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                }`}
               >
                 <Redo2 className="h-4 w-4" />
               </button>
-              <div className="mx-1 h-4 w-px bg-[#E2DFD7]" />
+              <div className={`mx-1 h-4 w-px ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
               <select
                 value={store.boardTemplate}
                 onChange={(e) => {
@@ -1972,20 +2044,24 @@ export default function RoomPage() {
                     ? 'Shared whiteboard paper template'
                     : 'Request shared whiteboard paper template (requires creator approval)'
                 }
-                className="rounded border border-[#E2DFD7] bg-[#F8F7F4] px-2 py-1 text-[11px] font-medium text-[#18181B]"
+                className={`rounded border px-2 py-1 text-[11px] font-medium ${
+                  store.boardTheme === 'dark'
+                    ? 'border-zinc-700 bg-zinc-900 text-zinc-100 [color-scheme:dark]'
+                    : 'border-[#E2DFD7] bg-[#F8F7F4] text-[#18181B] [color-scheme:light]'
+                }`}
               >
-                <option value="blank">Blank</option>
-                <option value="dot">Dot grid</option>
-                <option value="grid">Square grid</option>
-                <option value="ruled">Ruled</option>
-                <option value="cornell">Cornell notes</option>
+                <option value="blank" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Blank</option>
+                <option value="dot" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Dot grid</option>
+                <option value="grid" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Square grid</option>
+                <option value="ruled" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Ruled</option>
+                <option value="cornell" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Cornell notes</option>
               </select>
               <button
                 onClick={() => store.setBoardTheme(store.boardTheme === 'dark' ? 'paper' : 'dark')}
                 title={store.boardTheme === 'dark' ? 'Switch whiteboard to Day Paper' : 'Switch whiteboard to 2AM Dark Mode'}
-                className={`rounded-md p-2 text-xs ${
+                className={`cursor-pointer rounded-md p-2 text-xs ${
                   store.boardTheme === 'dark'
-                    ? 'bg-[#18181B] text-amber-300'
+                    ? 'bg-zinc-800 text-amber-300 hover:bg-zinc-700'
                     : 'text-[#52525B] hover:bg-[#F1EFEA]'
                 }`}
               >

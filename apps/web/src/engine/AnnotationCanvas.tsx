@@ -77,6 +77,7 @@ export default function AnnotationCanvas({
   const boardTheme = useRoomStore((s) => s.boardTheme);
   const [sizeVersion, setSizeVersion] = useState(0);
   const [localDraggingOpId, setLocalDraggingOpId] = useState<string | null>(null);
+  const [selectedOpId, setSelectedOpId] = useState<string | null>(null);
   const [textEditor, setTextEditor] = useState<{
     mode: 'create' | 'edit';
     targetOpId?: string;
@@ -86,6 +87,8 @@ export default function AnnotationCanvas({
     color: string;
     fontSize: number;
   } | null>(null);
+  const textEditorRef = useRef(textEditor);
+  textEditorRef.current = textEditor;
 
   // Keep static & active canvases 1:1 pixel-exact whenever container resizes (e.g. image/PDF load)
   useEffect(() => {
@@ -570,6 +573,7 @@ export default function AnnotationCanvas({
           const targetHit = hits[hits.length - 1];
           const op = pageOpsMapRef.current.get(targetHit.opId);
           if (op) {
+            setSelectedOpId(op.opId);
             draggingOpRef.current = {
               op,
               bbox: targetHit,
@@ -580,6 +584,9 @@ export default function AnnotationCanvas({
             };
             setLocalDraggingOpId(op.opId);
           }
+        } else {
+          setSelectedOpId(null);
+          setTextEditor(null);
         }
         return;
       }
@@ -612,6 +619,40 @@ export default function AnnotationCanvas({
         shapeStartRef.current = { x: pt[0], y: pt[1] };
         shapeEndRef.current = { x: pt[0], y: pt[1] };
       } else if (tool === 'text') {
+        // First check if user clicked an existing text label so clicking it edits in-place instead of creating a duplicate!
+        const hits = rbushRef.current.search({
+          minX: pt[0] - 0.02,
+          minY: pt[1] - 0.02,
+          maxX: pt[0] + 0.02,
+          maxY: pt[1] + 0.02,
+        });
+        for (let i = hits.length - 1; i >= 0; i--) {
+          const candidate = pageOpsMapRef.current.get(hits[i].opId);
+          if (candidate && candidate.kind === 'text') {
+            const t = candidate.payload as {
+              x: number;
+              y: number;
+              text: string;
+              color: string;
+              fontSize: number;
+            };
+            setSelectedOpId(candidate.opId);
+            setTextEditor({
+              mode: 'edit',
+              targetOpId: candidate.opId,
+              x: t.x,
+              y: t.y,
+              value: t.text,
+              color: t.color,
+              fontSize: t.fontSize,
+            });
+            return;
+          }
+        }
+        if (textEditorRef.current) {
+          setTextEditor(null);
+          return;
+        }
         const { color } = useRoomStore.getState();
         setTextEditor({
           mode: 'create',
@@ -694,7 +735,7 @@ export default function AnnotationCanvas({
         draggingOpRef.current = null;
         setLocalDraggingOpId(null);
         onLiveDrawRef.current?.('clear');
-        if (Math.hypot(dx, dy) > 0.004) {
+        if (Math.hypot(dx, dy) > 0.012) {
           const moveOpId = crypto.randomUUID();
           const movePayload = { targetOpId: op.opId, dx, dy };
           useRoomStore.getState().addOperation({
@@ -832,11 +873,60 @@ export default function AnnotationCanvas({
       <canvas ref={staticCanvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
       <canvas ref={activeCanvasRef} className={`absolute inset-0 h-full w-full ${cursorClass}`} />
 
+      {/* Selected Text Quick-Edit Pill (when selected via Select tool) */}
+      {canEdit &&
+        activeTool === 'select' &&
+        selectedOpId &&
+        !textEditor &&
+        !localDraggingOpId &&
+        (() => {
+          const selOp = pageOpsMapRef.current.get(selectedOpId);
+          if (!selOp || selOp.kind !== 'text') return null;
+          const t = selOp.payload as {
+            x: number;
+            y: number;
+            text: string;
+            color: string;
+            fontSize: number;
+          };
+          return (
+            <div
+              style={{
+                left: `${Math.min(86, Math.max(2, t.x * 100))}%`,
+                top: `${Math.max(3, t.y * 100 - 4.5)}%`,
+              }}
+              onPointerDown={(e) => e.stopPropagation()}
+              onPointerUp={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="pointer-events-auto absolute z-30 flex -translate-y-full items-center gap-1 rounded-md border border-[#2563EB] bg-[#2563EB] px-2 py-0.5 text-[11px] font-semibold text-white shadow-md"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  setTextEditor({
+                    mode: 'edit',
+                    targetOpId: selOp.opId,
+                    x: t.x,
+                    y: t.y,
+                    value: t.text,
+                    color: t.color,
+                    fontSize: t.fontSize,
+                  })
+                }
+                className="cursor-pointer hover:underline"
+              >
+                Edit text
+              </button>
+            </div>
+          );
+        })()}
+
       {/* Inline Text Label Creator / Editor */}
       {textEditor && (
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             const trimmed = textEditor.value.trim();
             if (trimmed) {
               const { me } = useRoomStore.getState();
@@ -898,8 +988,12 @@ export default function AnnotationCanvas({
             left: `${Math.min(82, Math.max(2, textEditor.x * 100))}%`,
             top: `${Math.min(90, Math.max(4, textEditor.y * 100))}%`,
           }}
-          className="pointer-events-auto absolute z-40 flex -translate-y-1/2 items-center gap-1 rounded-lg border border-[#2563EB] bg-white p-1 shadow-lg"
+          className={`pointer-events-auto absolute z-40 flex -translate-y-1/2 items-center gap-1 rounded-lg border border-[#2563EB] p-1 shadow-lg ${
+            boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'
+          }`}
           onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
         >
           <input
             autoFocus
@@ -914,7 +1008,9 @@ export default function AnnotationCanvas({
               }
             }}
             placeholder={textEditor.mode === 'edit' ? 'Edit label...' : 'Type label...'}
-            className="w-44 rounded px-2 py-1 text-xs font-medium text-[#18181B] focus:outline-none"
+            className={`w-48 rounded px-2 py-1 text-xs font-medium focus:outline-none ${
+              boardTheme === 'dark' ? 'bg-zinc-800 text-zinc-100' : 'bg-white text-[#18181B]'
+            }`}
           />
           <button
             type="submit"
