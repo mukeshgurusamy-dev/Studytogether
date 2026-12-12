@@ -1284,19 +1284,20 @@ export default function RoomPage() {
 
   useSmoothScrollSync({
     containerRef: mainScrollRef,
-    isCreator,
-    followPresenter: store.followPresenter,
-    syncedScroll: store.presenterScrolls['main'],
-    onSendScroll: isCreator
-      ? (scrollRatioY, scrollRatioX) =>
-          sendWs({
-            type: 'PRESENTER_SCROLL',
-            panelId: 'main',
-            docId: activeDoc.id,
-            scrollRatioY,
-            scrollRatioX,
-          })
-      : undefined,
+    isCreator: isCreator && !openPrivateFile,
+    followPresenter: store.followPresenter && !openPrivateFile,
+    syncedScroll: openPrivateFile ? undefined : store.presenterScrolls['main'],
+    onSendScroll:
+      isCreator && !openPrivateFile
+        ? (scrollRatioY, scrollRatioX) =>
+            sendWs({
+              type: 'PRESENTER_SCROLL',
+              panelId: 'main',
+              docId: activeDoc.id,
+              scrollRatioY,
+              scrollRatioX,
+            })
+        : undefined,
   });
 
   const waitingParticipants = store.participants.filter((p) => p.status === 'waiting');

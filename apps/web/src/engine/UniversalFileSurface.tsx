@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
   Edit3,
@@ -273,6 +275,12 @@ export default function UniversalFileSurface({
   const [runResult, setRunResult] = useState<CodeRunResult | null>(null);
   const [ocrProgress, setOcrProgress] = useState<number | null>(null);
   const [ocrText, setOcrText] = useState<string | null>(null);
+  const [pdfPage, setPdfPage] = useState<number>(pageNumber);
+  const [pdfTotalPages, setPdfTotalPages] = useState<number>(1);
+
+  useEffect(() => {
+    setPdfPage(pageNumber);
+  }, [pageNumber, url]);
 
   const handleScanImageOcr = async () => {
     if (ocrProgress !== null) return;
@@ -555,7 +563,61 @@ export default function UniversalFileSurface({
   };
 
   if (kind === 'pdf') {
-    return <PdfSurface url={url} pageNumber={pageNumber} />;
+    return (
+      <div className="flex h-full min-h-[480px] flex-col bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2DFD7] bg-[#F8F7F4] px-3 py-1.5 text-xs">
+          <div className="flex items-center gap-2 min-w-0">
+            <FileText className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
+            <span className="rounded bg-[#E2DFD7]/70 px-1.5 py-0.5 text-[10px] font-bold text-[#18181B]">
+              PDF
+            </span>
+            <span className="truncate font-medium text-[#18181B]">{filename}</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 text-[#52525B]">
+              <button
+                type="button"
+                disabled={pdfPage <= 1}
+                onClick={() => setPdfPage((p) => Math.max(1, p - 1))}
+                title="Previous page"
+                className="cursor-pointer rounded border border-[#E2DFD7] bg-white p-1 hover:bg-[#F1EFEA] disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-[64px] text-center font-medium text-[#18181B]">
+                Page {pdfPage} / {pdfTotalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pdfPage >= pdfTotalPages}
+                onClick={() => setPdfPage((p) => Math.min(pdfTotalPages, p + 1))}
+                title="Next page"
+                className="cursor-pointer rounded border border-[#E2DFD7] bg-white p-1 hover:bg-[#F1EFEA] disabled:opacity-40"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <a
+              href={url}
+              download={filename}
+              className="inline-flex cursor-pointer items-center gap-1 rounded bg-[#2563EB] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
+            >
+              <Download className="h-3 w-3" /> Download
+            </a>
+          </div>
+        </div>
+        <div className="flex-1 overflow-auto">
+          <PdfSurface
+            url={url}
+            pageNumber={pdfPage}
+            onPageCount={(count) => {
+              setPdfTotalPages(Math.max(1, count));
+              setPdfPage((p) => Math.min(Math.max(1, p), Math.max(1, count)));
+            }}
+          />
+        </div>
+      </div>
+    );
   }
 
   if (kind === 'image') {
