@@ -182,6 +182,21 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     isTable: z.boolean(),
     textContent: z.string().max(400_000).optional(),
     tableRows: z.array(z.array(z.string())).max(600).optional(),
+    isEditing: z.boolean().optional(),
+    showWebPreview: z.boolean().optional(),
+    renderMarkdown: z.boolean().optional(),
+    showStdin: z.boolean().optional(),
+    stdinText: z.string().max(50_000).optional(),
+    isRunning: z.boolean().optional(),
+    runResult: z
+      .object({
+        stdout: z.string().max(200_000),
+        stderr: z.string().max(200_000),
+        durationMs: z.number(),
+        runtimeLabel: z.string().max(80).optional(),
+      })
+      .nullable()
+      .optional(),
   }),
   z.object({
     type: z.literal('TIMER_UPDATE'),

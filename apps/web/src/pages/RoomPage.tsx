@@ -1963,8 +1963,29 @@ export default function RoomPage() {
             store.boardTheme === 'dark' ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
           }`}
         >
-          {/* Compact Editing Toolbar (scrollable on small phones, crisp on desktop/4K) */}
-          {canEdit && (
+          {/* Compact Editing Toolbar (creator always; editors when in Follow Live Board mode) */}
+          {canEdit && !isCreator && !store.followPresenter && !openPrivateFile && (
+            <div
+              className={`mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs ${
+                store.boardTheme === 'dark'
+                  ? 'border-amber-500/40 bg-amber-950/35 text-amber-200'
+                  : 'border-amber-300 bg-amber-50 text-amber-900'
+              }`}
+            >
+              <span>
+                <strong>Free View (Read-Only):</strong> Switch to <strong>Follow</strong> mode to edit
+                the Shared Live Board with everyone.
+              </span>
+              <button
+                type="button"
+                onClick={() => store.setFollowPresenter(true)}
+                className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+              >
+                Follow &amp; Edit Live
+              </button>
+            </div>
+          )}
+          {(isCreator || (canEdit && store.followPresenter)) && (
             <div
               className={`no-scrollbar mb-2 flex shrink-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border p-1 shadow-xs sm:inline-flex ${
                 store.boardTheme === 'dark'
@@ -2170,6 +2191,7 @@ export default function RoomPage() {
                   setPendingPin({ x, y });
                   setDrawerTab('qa');
                 }}
+                onRequestFollow={() => store.setFollowPresenter(true)}
                 onSyncDocEdit={(docId, edit) => {
                   store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
                   sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });

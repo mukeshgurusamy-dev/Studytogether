@@ -979,10 +979,25 @@ export class RoomDO extends DurableObject<Env> {
       }
       case 'DOC_CONTENT_SYNC': {
         if (!sender.can_edit) return;
-        const editPayload = {
+        let prevEdit: Record<string, unknown> = {};
+        try {
+          const prevRaw = this.getMeta(`doc_edit:${msg.docId}`);
+          if (prevRaw) prevEdit = JSON.parse(prevRaw);
+        } catch {
+          // ignore
+        }
+        const editPayload: Record<string, unknown> = {
+          ...prevEdit,
           isTable: msg.isTable,
-          textContent: msg.textContent,
-          tableRows: msg.tableRows,
+          ...(msg.textContent !== undefined ? { textContent: msg.textContent } : {}),
+          ...(msg.tableRows !== undefined ? { tableRows: msg.tableRows } : {}),
+          ...(msg.isEditing !== undefined ? { isEditing: msg.isEditing } : {}),
+          ...(msg.showWebPreview !== undefined ? { showWebPreview: msg.showWebPreview } : {}),
+          ...(msg.renderMarkdown !== undefined ? { renderMarkdown: msg.renderMarkdown } : {}),
+          ...(msg.showStdin !== undefined ? { showStdin: msg.showStdin } : {}),
+          ...(msg.stdinText !== undefined ? { stdinText: msg.stdinText } : {}),
+          ...(msg.isRunning !== undefined ? { isRunning: msg.isRunning } : {}),
+          ...(msg.runResult !== undefined ? { runResult: msg.runResult } : {}),
           updatedAt: Date.now(),
         };
         this.setMeta(`doc_edit:${msg.docId}`, JSON.stringify(editPayload));

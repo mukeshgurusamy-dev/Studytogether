@@ -6,7 +6,7 @@ import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
 import ImageSurface from '../engine/ImageSurface';
 import { extractTextFromImageUrl } from '../engine/ocr-helper';
 import PdfSurface from '../engine/PdfSurface';
-import UniversalFileSurface from '../engine/UniversalFileSurface';
+import UniversalFileSurface, { type SyncedFileEditPayload } from '../engine/UniversalFileSurface';
 import { useSmoothScrollSync } from '../hooks/useSmoothScrollSync';
 import {
   useRoomStore,
@@ -79,9 +79,10 @@ interface PanelGridProps {
   ) => void;
   onCursorMove: (docId: string, page: number, x: number, y: number, isLaser: boolean) => void;
   onAskPin: (docId: string, docVersion: number, page: number, x: number, y: number) => void;
+  onRequestFollow?: () => void;
   onSyncDocEdit?: (
     docId: string,
-    edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }
+    edit: Omit<SyncedFileEditPayload, 'updatedAt'>
   ) => void;
   onPresenterScroll?: (
     panelId: string,
@@ -172,6 +173,7 @@ export default function PanelGrid({
   onLiveDraw,
   onCursorMove,
   onAskPin,
+  onRequestFollow,
   onSyncDocEdit,
   onPresenterScroll,
   renderMediaPanel,
@@ -243,6 +245,7 @@ export default function PanelGrid({
         if (!doc) return null;
         const isMediaViewOnly = doc.kind === 'video';
         const isPrimaryLiveGrid = panel.panelId === 'p1' || idx === 0;
+        const canLiveEditOnPanel = isCreator || (canEdit && followPresenter);
         const isFocused = focusedPanelId === panel.panelId;
         // On mobile (<768px), enforce Single-Focus Stage to prevent split-attention overload
         const mobileVisibilityClass = !focusedPanelId && idx > 0 ? 'hidden md:flex' : 'flex';
@@ -536,6 +539,10 @@ export default function PanelGrid({
                   darkMode={isDark}
                   isCreator={isCreator && isPrimaryLiveGrid}
                   followPresenter={followPresenter}
+                  isSharedBoard={true}
+                  canLiveEdit={canLiveEditOnPanel}
+                  hasEditRole={canEdit}
+                  onRequestFollow={onRequestFollow}
                   syncedScroll={
                     presenterScrolls[`${panel.panelId}:inner`]?.docId === doc.id
                       ? presenterScrolls[`${panel.panelId}:inner`]
@@ -549,7 +556,7 @@ export default function PanelGrid({
                   }
                   syncedEdit={docEdits[doc.id]}
                   onSyncEdit={
-                    canEdit && onSyncDocEdit
+                    canLiveEditOnPanel && onSyncDocEdit
                       ? (edit) => onSyncDocEdit(doc.id, edit)
                       : undefined
                   }
@@ -562,7 +569,7 @@ export default function PanelGrid({
                         docId={doc.id}
                         docVersion={doc.version}
                         page={panel.page}
-                        canEdit={canEdit}
+                        canEdit={canLiveEditOnPanel}
                         onCommitOp={onCommitOp}
                         onMoveOp={onMoveOp}
                         onLiveDraw={(kind, payload) =>

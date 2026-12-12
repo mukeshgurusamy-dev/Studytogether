@@ -33,6 +33,20 @@ import {
 import { extractTextFromImageUrl } from './ocr-helper';
 import { useSmoothScrollSync, type ScrollSyncTarget } from '../hooks/useSmoothScrollSync';
 
+export interface SyncedFileEditPayload {
+  isTable: boolean;
+  textContent?: string;
+  tableRows?: string[][];
+  isEditing?: boolean;
+  showWebPreview?: boolean;
+  renderMarkdown?: boolean;
+  showStdin?: boolean;
+  stdinText?: string;
+  isRunning?: boolean;
+  runResult?: CodeRunResult | null;
+  updatedAt?: number;
+}
+
 interface UniversalFileSurfaceProps {
   url: string;
   filename: string;
@@ -41,19 +55,14 @@ interface UniversalFileSurfaceProps {
   darkMode?: boolean;
   isCreator?: boolean;
   followPresenter?: boolean;
+  isSharedBoard?: boolean;
+  canLiveEdit?: boolean;
+  hasEditRole?: boolean;
+  onRequestFollow?: () => void;
   syncedScroll?: ScrollSyncTarget;
   onSendScroll?: (ratioY: number, ratioX: number) => void;
-  syncedEdit?: {
-    isTable: boolean;
-    textContent?: string;
-    tableRows?: string[][];
-    updatedAt?: number;
-  };
-  onSyncEdit?: (edit: {
-    isTable: boolean;
-    textContent?: string;
-    tableRows?: string[][];
-  }) => void;
+  syncedEdit?: SyncedFileEditPayload;
+  onSyncEdit?: (edit: Omit<SyncedFileEditPayload, 'updatedAt'>) => void;
 }
 
 type DetectedKind =
@@ -205,6 +214,10 @@ export default function UniversalFileSurface({
   darkMode = false,
   isCreator = false,
   followPresenter = false,
+  isSharedBoard = false,
+  canLiveEdit = true,
+  hasEditRole = false,
+  onRequestFollow,
   syncedScroll,
   onSendScroll,
   syncedEdit,
@@ -217,13 +230,15 @@ export default function UniversalFileSurface({
   const syncTimerRef = useRef<number | null>(null);
   const onSyncEditRef = useRef(onSyncEdit);
   onSyncEditRef.current = onSyncEdit;
+  const syncedEditRef = useRef(syncedEdit);
+  syncedEditRef.current = syncedEdit;
 
-  const scheduleSync = (edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }) => {
+  const scheduleSync = (edit: Omit<SyncedFileEditPayload, 'updatedAt'>) => {
     if (!onSyncEditRef.current) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(() => {
       onSyncEditRef.current?.(edit);
-    }, 80);
+    }, 75);
   };
 
   const [loading, setLoading] = useState(
@@ -249,6 +264,7 @@ export default function UniversalFileSurface({
   const [renderMarkdown, setRenderMarkdown] = useState(true);
 
   const [isEditing, setIsEditing] = useState(false);
+  const [remoteIsEditing, setRemoteIsEditing] = useState(false);
   const [isDirty, setIsDirty] = useState(false);
   const [formatError, setFormatError] = useState<string | null>(null);
   const [wrapLines, setWrapLines] = useState(false);
@@ -266,7 +282,7 @@ export default function UniversalFileSurface({
   const [pdfPage, setPdfPage] = useState<number>(pageNumber);
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(1);
 
-  const scrollBindKey = `${url}-${kind}-${loading}-${isEditing}-${showWebPreview}-${renderMarkdown}-${zoom}`;
+  const scrollBindKey = `${url}-${kind}-${loading}-${isEditing}-${remoteIsEditing}-${showWebPreview}-${renderMarkdown}-${zoom}`;
   useSmoothScrollSync({
     containerRef: scrollRef,
     isCreator,
@@ -306,10 +322,23 @@ export default function UniversalFileSurface({
 
   const handleRunCode = async () => {
     if (!runnableLang || isRunning || isWebPreview) return;
+    if (isSharedBoard && !canLiveEdit) return;
     setIsRunning(true);
+    onSyncEditRef.current?.({
+      isTable: false,
+      isRunning: true,
+      stdinText,
+      showStdin: showStdin || stdinText.trim().length > 0,
+    });
     try {
       const result = await runCodeInBrowser(runnableLang, textContent, stdinText);
       setRunResult(result);
+      onSyncEditRef.current?.({
+        isTable: false,
+        isRunning: false,
+        runResult: result,
+        stdinText,
+      });
     } finally {
       setIsRunning(false);
     }
@@ -320,6 +349,7 @@ export default function UniversalFileSurface({
     setError(null);
     setFormatError(null);
     setIsEditing(false);
+    setRemoteIsEditing(false);
     setIsDirty(false);
     setOriginalText('');
     setTextContent('');
@@ -405,7 +435,25 @@ export default function UniversalFileSurface({
           }
           if (!cancelled) {
             setOriginalText(formatted);
-            setTextContent(formatted);
+            const live = syncedEditRef.current;
+            if (live && !live.isTable && typeof live.textContent === 'string') {
+              setTextContent(live.textContent);
+              setIsDirty(live.textContent !== formatted);
+            } else {
+              setTextContent(formatted);
+            }
+            if (live) {
+              if (typeof live.showWebPreview === 'boolean') setShowWebPreview(live.showWebPreview);
+              if (typeof live.renderMarkdown === 'boolean') setRenderMarkdown(live.renderMarkdown);
+              if (typeof live.showStdin === 'boolean') setShowStdin(live.showStdin);
+              if (typeof live.stdinText === 'string') setStdinText(live.stdinText);
+              if (typeof live.isRunning === 'boolean') setIsRunning(live.isRunning);
+              if (live.runResult !== undefined) setRunResult(live.runResult);
+              if (typeof live.isEditing === 'boolean') {
+                setRemoteIsEditing(live.isEditing);
+                if (canLiveEdit) setIsEditing(live.isEditing);
+              }
+            }
           }
         }
       } catch (err) {
@@ -448,7 +496,7 @@ export default function UniversalFileSurface({
     };
   }, [kind, isEditing, textContent]);
 
-  // Apply live remote collaborative edits smoothly when received from host/editors
+  // Apply live remote collaborative edits, view mode switches & execution outputs smoothly
   useEffect(() => {
     if (!syncedEdit) return;
     if (syncedEdit.isTable && Array.isArray(syncedEdit.tableRows)) {
@@ -456,9 +504,44 @@ export default function UniversalFileSurface({
       setIsDirty(true);
     } else if (!syncedEdit.isTable && typeof syncedEdit.textContent === 'string') {
       setTextContent(syncedEdit.textContent);
-      setIsDirty(true);
+      setIsDirty(syncedEdit.textContent !== originalText);
     }
-  }, [syncedEdit]);
+    if (!isSharedBoard || followPresenter || isCreator) {
+      if (typeof syncedEdit.showWebPreview === 'boolean') {
+        setShowWebPreview(syncedEdit.showWebPreview);
+      }
+      if (typeof syncedEdit.renderMarkdown === 'boolean') {
+        setRenderMarkdown(syncedEdit.renderMarkdown);
+      }
+      if (typeof syncedEdit.showStdin === 'boolean') {
+        setShowStdin(syncedEdit.showStdin);
+      }
+      if (typeof syncedEdit.stdinText === 'string') {
+        setStdinText(syncedEdit.stdinText);
+      }
+      if (typeof syncedEdit.isRunning === 'boolean') {
+        setIsRunning(syncedEdit.isRunning);
+      }
+      if (syncedEdit.runResult !== undefined) {
+        setRunResult(syncedEdit.runResult);
+      }
+      if (typeof syncedEdit.isEditing === 'boolean') {
+        setRemoteIsEditing(syncedEdit.isEditing);
+        if (canLiveEdit) {
+          setIsEditing(syncedEdit.isEditing);
+        } else if (!syncedEdit.isEditing) {
+          setIsEditing(false);
+        }
+      }
+    }
+  }, [syncedEdit, isSharedBoard, followPresenter, isCreator, canLiveEdit, originalText]);
+
+  // If editor leaves Follow Mode while editing a shared file, exit local edit mode cleanly
+  useEffect(() => {
+    if (isSharedBoard && !canLiveEdit && isEditing) {
+      setIsEditing(false);
+    }
+  }, [isSharedBoard, canLiveEdit, isEditing]);
 
   const handleCopy = async () => {
     const contentToCopy =
@@ -798,25 +881,49 @@ export default function UniversalFileSurface({
           ) : (
             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#2563EB]" />
           )}
-          <span className="rounded bg-[#E2DFD7]/70 px-1.5 py-0.5 text-[10px] font-bold text-[#18181B]">
+          <span
+            className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+              darkMode ? 'bg-zinc-800 text-zinc-100' : 'bg-[#E2DFD7]/70 text-[#18181B]'
+            }`}
+          >
             {badge}
           </span>
-          <span className="truncate font-medium text-[#18181B]">{filename}</span>
+          <span className="truncate font-medium">{filename}</span>
           {isDirty && (
             <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
               Edited
             </span>
           )}
+          {remoteIsEditing && !isEditing && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold text-white">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-200" />
+              Live Editing
+            </span>
+          )}
+          {isRunning && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-200" />
+              Running…
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {!isEditing && isWebPreview && (
+          {!isEditing && isWebPreview && (!isSharedBoard || canLiveEdit || !followPresenter) && (
             <button
-              onClick={() => setShowWebPreview((p) => !p)}
+              onClick={() => {
+                const next = !showWebPreview;
+                setShowWebPreview(next);
+                if (canLiveEdit) {
+                  onSyncEditRef.current?.({ isTable: false, showWebPreview: next });
+                }
+              }}
               title={`Toggle live ${langInfo?.label ?? 'Web'} preview`}
               className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
                 showWebPreview
                   ? 'border-emerald-600 bg-emerald-600 text-white'
+                  : darkMode
+                  ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
                   : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
               }`}
             >
@@ -825,7 +932,7 @@ export default function UniversalFileSurface({
             </button>
           )}
 
-          {runnableLang && !isWebPreview && (
+          {runnableLang && !isWebPreview && (!isSharedBoard || canLiveEdit) && (
             <>
               <button
                 onClick={() => void handleRunCode()}
@@ -837,11 +944,19 @@ export default function UniversalFileSurface({
                 {isRunning ? 'Running…' : 'Run'}
               </button>
               <button
-                onClick={() => setShowStdin((s) => !s)}
+                onClick={() => {
+                  const next = !showStdin;
+                  setShowStdin(next);
+                  if (canLiveEdit) {
+                    onSyncEditRef.current?.({ isTable: false, showStdin: next });
+                  }
+                }}
                 title="Toggle program stdin input"
                 className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
                   showStdin || stdinText.trim().length > 0
                     ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                    : darkMode
+                    ? 'border-zinc-700 bg-zinc-900 text-zinc-300 hover:bg-zinc-800'
                     : 'border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
                 }`}
               >
@@ -850,17 +965,41 @@ export default function UniversalFileSurface({
             </>
           )}
 
-          <button
-            onClick={() => setIsEditing((e) => !e)}
-            className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
-              isEditing
-                ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
-            }`}
-          >
-            {isEditing ? <Eye className="h-3 w-3" /> : <Edit3 className="h-3 w-3" />}
-            {isEditing ? 'Preview' : 'Edit'}
-          </button>
+          {isSharedBoard && hasEditRole && !canLiveEdit && onRequestFollow ? (
+            <button
+              type="button"
+              onClick={onRequestFollow}
+              title="Switch to Follow Live Board mode to edit or run this shared file live"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 hover:bg-amber-500 hover:text-white dark:text-amber-300"
+            >
+              <Edit3 className="h-3 w-3" />
+              Follow to Edit Live
+            </button>
+          ) : (!isSharedBoard || canLiveEdit) ? (
+            <button
+              onClick={() => {
+                const next = !isEditing;
+                setIsEditing(next);
+                setRemoteIsEditing(next);
+                if (canLiveEdit) {
+                  onSyncEditRef.current?.({
+                    isTable: kind === 'xlsx' || kind === 'csv',
+                    isEditing: next,
+                  });
+                }
+              }}
+              className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                isEditing
+                  ? 'border-[#2563EB] bg-[#2563EB] text-white'
+                  : darkMode
+                  ? 'border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+              }`}
+            >
+              {isEditing ? <Eye className="h-3 w-3" /> : <Edit3 className="h-3 w-3" />}
+              {isEditing ? 'Preview' : 'Edit'}
+            </button>
+          ) : null}
 
           {isEditing && (kind === 'json' || kind === 'xml') && (
             <button
@@ -899,9 +1038,15 @@ export default function UniversalFileSurface({
             </button>
           )}
 
-          {!isEditing && isMarkdown && (
+          {!isEditing && isMarkdown && (!isSharedBoard || canLiveEdit || !followPresenter) && (
             <button
-              onClick={() => setRenderMarkdown((m) => !m)}
+              onClick={() => {
+                const next = !renderMarkdown;
+                setRenderMarkdown(next);
+                if (canLiveEdit) {
+                  onSyncEditRef.current?.({ isTable: false, renderMarkdown: next });
+                }
+              }}
               className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium ${
                 renderMarkdown
                   ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
@@ -1069,21 +1214,21 @@ export default function UniversalFileSurface({
             const val = e.target.value;
             setTextContent(val);
             setIsDirty(val !== originalText);
-            scheduleSync({ isTable: false, textContent: val });
+            scheduleSync({ isTable: false, textContent: val, isEditing: true });
           }}
           spellCheck={false}
           className={`min-h-[420px] w-full flex-1 resize-none border-0 p-4 font-mono text-xs leading-relaxed focus:outline-none ${
             darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-[#FAFAFA] text-[#18181B]'
           }`}
         />
-      ) : isWebPreview && showWebPreview ? (
+      ) : isWebPreview && showWebPreview && !remoteIsEditing ? (
         <iframe
           title={filename}
           sandbox="allow-scripts"
           srcDoc={runnableLang === 'html' ? textContent : buildCssPreviewHtml(textContent)}
           className="min-h-[480px] w-full flex-1 border-0 bg-white"
         />
-      ) : kind === 'mermaid' ? (
+      ) : kind === 'mermaid' && !remoteIsEditing ? (
         <div ref={scrollRef} className="flex flex-1 flex-col items-center justify-center overflow-auto bg-white p-6">
           {mermaidError ? (
             <div className="max-w-md rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">
@@ -1098,7 +1243,7 @@ export default function UniversalFileSurface({
             <p className="text-xs text-[#52525B]">Rendering Mermaid diagram…</p>
           )}
         </div>
-      ) : isMarkdown && renderMarkdown ? (
+      ) : isMarkdown && renderMarkdown && !remoteIsEditing ? (
         <div
           ref={scrollRef}
           className={`flex-1 space-y-2 overflow-auto p-5 text-sm leading-relaxed ${
@@ -1164,13 +1309,26 @@ export default function UniversalFileSurface({
       )}
 
       {showStdin && runnableLang && !isWebPreview && (
-        <div className="border-t border-[#E2DFD7] bg-[#F8F7F4] px-3 py-2">
-          <div className="mb-1 flex items-center justify-between text-[11px] font-medium text-[#52525B]">
+        <div
+          className={`border-t px-3 py-2 ${
+            darkMode ? 'border-zinc-800 bg-[#1B1B20]' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+          }`}
+        >
+          <div
+            className={`mb-1 flex items-center justify-between text-[11px] font-medium ${
+              darkMode ? 'text-zinc-300' : 'text-[#52525B]'
+            }`}
+          >
             <span>Program Input (stdin)</span>
-            {stdinText && (
+            {stdinText && (!isSharedBoard || canLiveEdit) && (
               <button
-                onClick={() => setStdinText('')}
-                className="cursor-pointer text-[10px] text-[#71717A] hover:text-[#18181B]"
+                onClick={() => {
+                  setStdinText('');
+                  if (canLiveEdit) {
+                    onSyncEditRef.current?.({ isTable: false, stdinText: '' });
+                  }
+                }}
+                className="cursor-pointer text-[10px] text-[#71717A] hover:text-[#2563EB]"
               >
                 Clear
               </button>
@@ -1179,9 +1337,20 @@ export default function UniversalFileSurface({
           <textarea
             rows={2}
             value={stdinText}
-            onChange={(e) => setStdinText(e.target.value)}
+            readOnly={isSharedBoard && !canLiveEdit}
+            onChange={(e) => {
+              const val = e.target.value;
+              setStdinText(val);
+              if (canLiveEdit) {
+                scheduleSync({ isTable: false, showStdin: true, stdinText: val });
+              }
+            }}
             placeholder="Program input (stdin) — e.g. numbers or lines for input() / scanf / cin / Scanner..."
-            className="w-full resize-y rounded border border-[#E2DFD7] bg-white px-2.5 py-1.5 font-mono text-xs text-[#18181B] focus:border-[#2563EB] focus:outline-none"
+            className={`w-full resize-y rounded border px-2.5 py-1.5 font-mono text-xs focus:border-[#2563EB] focus:outline-none ${
+              darkMode
+                ? 'border-zinc-700 bg-zinc-900 text-zinc-100'
+                : 'border-[#E2DFD7] bg-white text-[#18181B]'
+            }`}
           />
         </div>
       )}
@@ -1194,13 +1363,20 @@ export default function UniversalFileSurface({
               Output ({langInfo?.label ?? runnableLang?.toUpperCase()}
               {runResult.runtimeLabel ? ` · ${runResult.runtimeLabel}` : ''} · {runResult.durationMs}ms)
             </span>
-            <button
-              onClick={() => setRunResult(null)}
-              title="Close output console"
-              className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            {(!isSharedBoard || canLiveEdit) && (
+              <button
+                onClick={() => {
+                  setRunResult(null);
+                  if (canLiveEdit) {
+                    onSyncEditRef.current?.({ isTable: false, runResult: null });
+                  }
+                }}
+                title="Close output console"
+                className="cursor-pointer rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
           <div className="max-h-52 overflow-auto p-3 font-mono text-xs leading-relaxed">
             {runResult.stdout && (

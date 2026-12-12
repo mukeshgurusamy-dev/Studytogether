@@ -81,6 +81,18 @@ export interface DocContentEdit {
   isTable: boolean;
   textContent?: string;
   tableRows?: string[][];
+  isEditing?: boolean;
+  showWebPreview?: boolean;
+  renderMarkdown?: boolean;
+  showStdin?: boolean;
+  stdinText?: string;
+  isRunning?: boolean;
+  runResult?: {
+    stdout: string;
+    stderr: string;
+    durationMs: number;
+    runtimeLabel?: string;
+  } | null;
   updatedAt: number;
 }
 
@@ -352,7 +364,10 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
 
   setDocEdit: (docId, edit) =>
     set((state) => ({
-      docEdits: { ...state.docEdits, [docId]: edit },
+      docEdits: {
+        ...state.docEdits,
+        [docId]: { ...state.docEdits[docId], ...edit },
+      },
     })),
 
   setLayout: (layout) => set({ panelCount: layout.panelCount, panels: layout.panels }),
