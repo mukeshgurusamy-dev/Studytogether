@@ -3,6 +3,11 @@ import RBush from 'rbush';
 import { ROOM_LIMITS } from '@studytogether/shared';
 import { useRoomStore, type RoomOperation } from '../store/useRoomStore';
 import { renderNormalizedStrokeToCanvas, type NormalizedPoint } from './ink-utils';
+import {
+  getEphemeralLiveDraws,
+  getRemoteMovingOpIds,
+  subscribeRemoteMovingOps,
+} from './live-presence';
 import { resolveDrawableOperations } from './op-resolver';
 
 interface SpatialOpItem {
@@ -71,11 +76,11 @@ export default function AnnotationCanvas({
   const pageOpsMapRef = useRef<Map<string, RoomOperation>>(new Map());
 
   const operations = useRoomStore((s) => s.operations);
-  const liveDraws = useRoomStore((s) => s.liveDraws);
   const questions = useRoomStore((s) => s.questions);
   const activeTool = useRoomStore((s) => s.tool);
   const boardTheme = useRoomStore((s) => s.boardTheme);
   const [sizeVersion, setSizeVersion] = useState(0);
+  const [remoteMoveVersion, setRemoteMoveVersion] = useState(0);
   const [localDraggingOpId, setLocalDraggingOpId] = useState<string | null>(null);
   const [selectedOpId, setSelectedOpId] = useState<string | null>(null);
   const [textEditor, setTextEditor] = useState<{
@@ -133,24 +138,18 @@ export default function AnnotationCanvas({
     [questions, docId, docVersion, page]
   );
 
+  useEffect(() => {
+    return subscribeRemoteMovingOps(() => setRemoteMoveVersion((v) => v + 1));
+  }, []);
+
   const hiddenDraggingOpIds = useMemo(() => {
     const ids = new Set<string>();
     if (localDraggingOpId) ids.add(localDraggingOpId);
-    const nowMs = Date.now();
-    for (const draw of Object.values(liveDraws)) {
-      if (
-        draw.kind === 'move' &&
-        draw.docId === docId &&
-        draw.docVersion === docVersion &&
-        draw.page === page &&
-        nowMs - draw.updatedAt <= 4000
-      ) {
-        const opId = (draw.payload as { opId?: string } | undefined)?.opId;
-        if (opId) ids.add(opId);
-      }
+    for (const opId of getRemoteMovingOpIds(docId, docVersion, page)) {
+      ids.add(opId);
     }
     return ids;
-  }, [localDraggingOpId, liveDraws, docId, docVersion, page]);
+  }, [localDraggingOpId, remoteMoveVersion, docId, docVersion, page]);
 
   // Redraw static layer & rebuild RBush spatial index only when committed ops change
   useEffect(() => {
@@ -311,9 +310,8 @@ export default function AnnotationCanvas({
       const liveColor = adaptLive(color);
 
       // Render peers' live in-progress drawings smoothly (zero React re-renders!)
-      const liveDraws = useRoomStore.getState().liveDraws;
       const nowMs = Date.now();
-      for (const draw of Object.values(liveDraws)) {
+      for (const draw of getEphemeralLiveDraws()) {
         if (
           draw.docId !== docId ||
           draw.docVersion !== docVersion ||

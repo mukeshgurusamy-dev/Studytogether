@@ -31,6 +31,35 @@ export class RoomDO extends DurableObject<Env> {
   private mutedSenders = new Set<string>();
   private questionFlags = new Map<string, Set<string>>();
   private bookmarkHeat = new Map<string, Set<string>>();
+  private participantCache = new Map<
+    string,
+    {
+      id: string;
+      display_name: string;
+      status: string;
+      role: string;
+      can_edit: number;
+      removed_reason: string | null;
+    } | null
+  >();
+  private admittedIdsCache: Set<string> | null = null;
+
+  private invalidateParticipantsCache() {
+    this.participantCache.clear();
+    this.admittedIdsCache = null;
+  }
+
+  private getAdmittedIdsSet(): Set<string> {
+    if (!this.admittedIdsCache) {
+      this.admittedIdsCache = new Set(
+        this.sql
+          .exec<{ id: string }>("SELECT id FROM participants WHERE status = 'admitted'")
+          .toArray()
+          .map((r) => r.id)
+      );
+    }
+    return this.admittedIdsCache;
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -224,6 +253,7 @@ export class RoomDO extends DurableObject<Env> {
       params.creatorName,
       now
     );
+    this.invalidateParticipantsCache();
 
     const wbId = 'wb-default';
     this.sql.exec(
@@ -284,6 +314,7 @@ export class RoomDO extends DurableObject<Env> {
       defaultCanEdit ? 1 : 0,
       Date.now()
     );
+    this.invalidateParticipantsCache();
 
     if (initialStatus === 'waiting') {
       this.broadcastToRole('creator', {
@@ -311,13 +342,18 @@ export class RoomDO extends DurableObject<Env> {
   }
 
   async getParticipantStatus(participantId: string) {
+    if (this.participantCache.has(participantId)) {
+      return this.participantCache.get(participantId) ?? null;
+    }
     const rows = this.sql
       .exec<{ id: string; display_name: string; status: string; role: string; can_edit: number; removed_reason: string | null }>(
         'SELECT id, display_name, status, role, can_edit, removed_reason FROM participants WHERE id = ?',
         participantId
       )
       .toArray();
-    return rows[0] ?? null;
+    const row = rows[0] ?? null;
+    this.participantCache.set(participantId, row);
+    return row;
   }
 
   async registerDocument(params: {
@@ -628,6 +664,7 @@ export class RoomDO extends DurableObject<Env> {
           "UPDATE participants SET status = 'admitted' WHERE id = ? AND status = 'waiting'",
           msg.participantId
         );
+        this.invalidateParticipantsCache();
         this.sendToParticipant(msg.participantId, {
           type: 'ROOM_STATE',
           state: this.buildRoomState(msg.participantId),
@@ -646,6 +683,7 @@ export class RoomDO extends DurableObject<Env> {
           "UPDATE participants SET status = 'declined' WHERE id = ? AND status = 'waiting'",
           msg.participantId
         );
+        this.invalidateParticipantsCache();
         this.sendToParticipant(msg.participantId, { type: 'ADMISSION_DECLINED' });
         break;
       }
@@ -657,6 +695,7 @@ export class RoomDO extends DurableObject<Env> {
           msg.canEdit ? 'editor' : 'viewer',
           msg.participantId
         );
+        this.invalidateParticipantsCache();
         this.broadcastAdmitted({
           type: 'PERMISSION_CHANGED',
           participantId: msg.participantId,
@@ -678,6 +717,7 @@ export class RoomDO extends DurableObject<Env> {
           maxChunk,
           msg.participantId
         );
+        this.invalidateParticipantsCache();
         this.sendToParticipant(msg.participantId, {
           type: 'REMOVED_FROM_ROOM',
           reason: msg.reason,
@@ -1235,6 +1275,7 @@ export class RoomDO extends DurableObject<Env> {
           maxChunk,
           sender.id
         );
+        this.invalidateParticipantsCache();
         ws.send(JSON.stringify({ type: 'LEFT_SNAPSHOT_READY', leftSeq: seq }));
         this.broadcastAdmitted(
           {
@@ -1477,12 +1518,7 @@ export class RoomDO extends DurableObject<Env> {
   }
 
   private broadcastPolls(event: string) {
-    const admittedIds = new Set(
-      this.sql
-        .exec<{ id: string }>("SELECT id FROM participants WHERE status = 'admitted'")
-        .toArray()
-        .map((r) => r.id)
-    );
+    const admittedIds = this.getAdmittedIdsSet();
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as WsAttachment | null;
       if (att && admittedIds.has(att.participantId)) {
@@ -1539,12 +1575,7 @@ export class RoomDO extends DurableObject<Env> {
   }
 
   private broadcastAdmitted(payload: unknown, excludeParticipantId?: string) {
-    const admittedIds = new Set(
-      this.sql
-        .exec<{ id: string }>("SELECT id FROM participants WHERE status = 'admitted'")
-        .toArray()
-        .map((r) => r.id)
-    );
+    const admittedIds = this.getAdmittedIdsSet();
     const json = JSON.stringify(payload);
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as WsAttachment | null;

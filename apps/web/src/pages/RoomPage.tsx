@@ -53,6 +53,12 @@ import PanelGrid from '../components/PanelGrid';
 import RichMathText from '../components/RichMathText';
 import { focusAudio, type FocusNoiseKind } from '../lib/focus-audio';
 import type { RemoteCursorState } from '../engine/CursorOverlay';
+import {
+  clearEphemeralLiveDraw,
+  resetEphemeralPresence,
+  upsertEphemeralCursor,
+  upsertEphemeralLiveDraw,
+} from '../engine/live-presence';
 import { createScreenShareWithMixedAudio, SessionRecorder } from '../engine/recorder';
 import ScreenShareSurface from '../engine/ScreenShareSurface';
 import UniversalFileSurface from '../engine/UniversalFileSurface';
@@ -320,25 +326,22 @@ export default function RoomPage() {
             s.updateOperationPayload(msg.opId, msg.payload);
             break;
           case 'CURSOR_BROADCAST':
-            setRemoteCursors((prev) => ({
-              ...prev,
-              [msg.participantId]: {
-                participantId: msg.participantId,
-                displayName: msg.displayName,
-                docId: msg.docId,
-                page: msg.page,
-                x: msg.x,
-                y: msg.y,
-                isLaser: Boolean(msg.isLaser),
-                updatedAt: Date.now(),
-              },
-            }));
+            upsertEphemeralCursor({
+              participantId: msg.participantId,
+              displayName: msg.displayName,
+              docId: msg.docId,
+              page: msg.page,
+              x: msg.x,
+              y: msg.y,
+              isLaser: Boolean(msg.isLaser),
+              updatedAt: Date.now(),
+            });
             break;
           case 'LIVE_DRAW_BROADCAST':
             if (msg.kind === 'clear') {
-              s.clearLiveDraw(msg.participantId);
+              clearEphemeralLiveDraw(msg.participantId);
             } else {
-              s.setLiveDraw({
+              upsertEphemeralLiveDraw({
                 participantId: msg.participantId,
                 docId: msg.docId,
                 docVersion: msg.docVersion,
@@ -644,6 +647,7 @@ export default function RoomPage() {
       closedByUser = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
       wsRef.current?.close();
+      resetEphemeralPresence();
     };
   }, [roomId, navigate]);
 

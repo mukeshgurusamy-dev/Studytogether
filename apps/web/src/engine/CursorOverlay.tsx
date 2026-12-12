@@ -1,18 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  getAllEphemeralCursors,
+  getEphemeralCursor,
+  subscribeCursorPresence,
+  type EphemeralCursor,
+} from './live-presence';
 
-export interface RemoteCursorState {
-  participantId: string;
-  displayName: string;
-  docId: string;
-  page: number;
-  x: number;
-  y: number;
-  isLaser: boolean;
-  updatedAt: number;
-}
+export type RemoteCursorState = EphemeralCursor;
 
 interface CursorOverlayProps {
-  cursors: RemoteCursorState[];
+  cursors?: RemoteCursorState[];
   docId: string;
   page: number;
 }
@@ -42,13 +39,8 @@ function SingleRemoteCursor({
   fading: boolean;
 }) {
   const elRef = useRef<HTMLDivElement>(null);
-  const targetRef = useRef({ x: cursor.x, y: cursor.y });
   const currentRef = useRef({ x: cursor.x, y: cursor.y });
   const color = colorForParticipant(cursor.participantId);
-
-  // Update target ref without restarting the rAF loop
-  targetRef.current.x = cursor.x;
-  targetRef.current.y = cursor.y;
 
   useEffect(() => {
     const el = elRef.current;
@@ -64,12 +56,15 @@ function SingleRemoteCursor({
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
-      // Framerate-independent exponential smoothing (k = 28 -> ultra-responsive on 60/120/144/240Hz)
-      const alpha = 1 - Math.exp(-28 * dt);
+      const latest = getEphemeralCursor(cursor.participantId);
+      const tgtX = latest ? latest.x : cursor.x;
+      const tgtY = latest ? latest.y : cursor.y;
+
+      // Framerate-independent exponential smoothing (k = 34 -> ultra-snappy on 60/120/144/240Hz)
+      const alpha = 1 - Math.exp(-34 * dt);
       const curr = currentRef.current;
-      const tgt = targetRef.current;
-      curr.x += (tgt.x - curr.x) * alpha;
-      curr.y += (tgt.y - curr.y) * alpha;
+      curr.x += (tgtX - curr.x) * alpha;
+      curr.y += (tgtY - curr.y) * alpha;
 
       const node = elRef.current;
       const box = node?.parentElement;
@@ -81,7 +76,7 @@ function SingleRemoteCursor({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, []);
+  }, [cursor.participantId]);
 
   const label = cursor.displayName?.trim() || 'Editor';
 
@@ -130,15 +125,22 @@ function SingleRemoteCursor({
 }
 
 export default function CursorOverlay({ cursors, docId, page }: CursorOverlayProps) {
+  const [tickVersion, setTickVersion] = useState(0);
+
+  useEffect(() => {
+    return subscribeCursorPresence(() => setTickVersion((v) => v + 1));
+  }, []);
+
+  const allCursors = cursors && cursors.length > 0 ? cursors : getAllEphemeralCursors();
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (cursors.length === 0) return;
+    if (allCursors.length === 0) return;
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [cursors.length]);
+  }, [allCursors.length, tickVersion]);
 
-  const visible = cursors.filter(
+  const visible = allCursors.filter(
     (c) => c.docId === docId && c.page === page && now - c.updatedAt < 10000
   );
 

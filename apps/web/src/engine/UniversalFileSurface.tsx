@@ -228,17 +228,37 @@ export default function UniversalFileSurface({
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const lastSyncSentRef = useRef<number>(0);
+  const pendingEditRef = useRef<Omit<SyncedFileEditPayload, 'updatedAt'> | null>(null);
   const onSyncEditRef = useRef(onSyncEdit);
   onSyncEditRef.current = onSyncEdit;
   const syncedEditRef = useRef(syncedEdit);
   syncedEditRef.current = syncedEdit;
 
+  // Leading + trailing 28ms (~35 Hz) stream so continuous editor typing reflects immediately in real time!
   const scheduleSync = (edit: Omit<SyncedFileEditPayload, 'updatedAt'>) => {
     if (!onSyncEditRef.current) return;
-    if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = window.setTimeout(() => {
-      onSyncEditRef.current?.(edit);
-    }, 75);
+    pendingEditRef.current = { ...(pendingEditRef.current ?? { isTable: edit.isTable }), ...edit };
+    const now = performance.now();
+    const elapsed = now - lastSyncSentRef.current;
+    if (elapsed >= 28) {
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      lastSyncSentRef.current = now;
+      const payload = pendingEditRef.current;
+      pendingEditRef.current = null;
+      if (payload) onSyncEditRef.current(payload);
+    } else if (!syncTimerRef.current) {
+      syncTimerRef.current = window.setTimeout(() => {
+        syncTimerRef.current = null;
+        lastSyncSentRef.current = performance.now();
+        const payload = pendingEditRef.current;
+        pendingEditRef.current = null;
+        if (payload) onSyncEditRef.current?.(payload);
+      }, 28 - elapsed);
+    }
   };
 
   const [loading, setLoading] = useState(
