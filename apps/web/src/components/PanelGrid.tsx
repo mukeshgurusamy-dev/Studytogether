@@ -169,10 +169,14 @@ export default function PanelGrid({
       const text = await extractTextFromImageUrl(url, (pct) =>
         setOcrProgressMap((prev) => ({ ...prev, [docId]: pct }))
       );
+      const finalText = text || 'No readable text detected in this image.';
       setOcrResults((prev) => ({
         ...prev,
-        [docId]: text || 'No readable text detected in this image.',
+        [docId]: finalText,
       }));
+      if (canEdit && onSyncDocEdit) {
+        onSyncDocEdit(docId, { isTable: false, textContent: finalText });
+      }
     } catch (err) {
       setOcrResults((prev) => ({
         ...prev,
@@ -301,36 +305,47 @@ export default function PanelGrid({
               </button>
             </div>
 
-            {ocrResults[doc.id] && (
-              <div className="border-b border-[#E2DFD7] bg-[#EFF6FF]/60 px-3 py-2 text-xs">
-                <div className="mb-1 flex items-center justify-between">
-                  <span className="font-semibold text-[#18181B]">Scanned Text ({doc.title})</span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => void navigator.clipboard?.writeText(ocrResults[doc.id])}
-                      className="rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
-                    >
-                      Copy
-                    </button>
-                    <button
-                      onClick={() =>
-                        setOcrResults((prev) => {
-                          const next = { ...prev };
-                          delete next[doc.id];
-                          return next;
-                        })
-                      }
-                      className="text-[#71717A] hover:text-[#18181B]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+            {(() => {
+              const displayedOcr =
+                ocrResults[doc.id] ||
+                (doc.kind === 'image' ? docEdits[doc.id]?.textContent : undefined);
+              if (!displayedOcr) return null;
+              return (
+                <div className="border-b border-[#E2DFD7] bg-[#EFF6FF]/60 px-3 py-2 text-xs">
+                  <div className="mb-1 flex items-center justify-between">
+                    <span className="font-semibold text-[#18181B]">
+                      Scanned Text ({doc.title})
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => void navigator.clipboard?.writeText(displayedOcr)}
+                        className="cursor-pointer rounded border border-[#E2DFD7] bg-white px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
+                      >
+                        Copy
+                      </button>
+                      <button
+                        onClick={() => {
+                          setOcrResults((prev) => {
+                            const next = { ...prev };
+                            delete next[doc.id];
+                            return next;
+                          });
+                          if (canEdit && onSyncDocEdit) {
+                            onSyncDocEdit(doc.id, { isTable: false, textContent: '' });
+                          }
+                        }}
+                        className="cursor-pointer text-[#71717A] hover:text-[#18181B]"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
+                  <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#18181B]">
+                    {displayedOcr}
+                  </pre>
                 </div>
-                <pre className="max-h-32 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#18181B]">
-                  {ocrResults[doc.id]}
-                </pre>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Panel Body */}
             <PanelBodyScrollContainer

@@ -279,7 +279,9 @@ export default function UniversalFileSurface({
     setOcrProgress(0);
     try {
       const text = await extractTextFromImageUrl(url, setOcrProgress);
-      setOcrText(text || 'No readable text detected in this image.');
+      const finalText = text || 'No readable text detected in this image.';
+      setOcrText(finalText);
+      onSyncEditRef.current?.({ isTable: false, textContent: finalText });
     } catch (err) {
       setOcrText(err instanceof Error ? `OCR failed: ${err.message}` : 'OCR failed.');
     } finally {
@@ -581,30 +583,37 @@ export default function UniversalFileSurface({
             <Download className="h-3.5 w-3.5" /> Download {badge}
           </a>
         </div>
-        {ocrText !== null && (
-          <div className="mt-3 w-full max-w-xl rounded-lg border border-[#E2DFD7] bg-white p-3 text-left text-xs shadow-xs">
-            <div className="mb-1.5 flex items-center justify-between">
-              <span className="font-semibold text-[#18181B]">Extracted Text (Offline OCR)</span>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => void navigator.clipboard?.writeText(ocrText)}
-                  className="rounded border border-[#E2DFD7] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
-                >
-                  Copy
-                </button>
-                <button
-                  onClick={() => setOcrText(null)}
-                  className="text-[#71717A] hover:text-[#18181B]"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+        {(() => {
+          const displayedOcr = ocrText ?? (syncedEdit?.textContent || null);
+          if (!displayedOcr) return null;
+          return (
+            <div className="mt-3 w-full max-w-xl rounded-lg border border-[#E2DFD7] bg-white p-3 text-left text-xs shadow-xs">
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="font-semibold text-[#18181B]">Extracted Text (Offline OCR)</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => void navigator.clipboard?.writeText(displayedOcr)}
+                    className="cursor-pointer rounded border border-[#E2DFD7] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F1EFEA]"
+                  >
+                    Copy
+                  </button>
+                  <button
+                    onClick={() => {
+                      setOcrText(null);
+                      onSyncEditRef.current?.({ isTable: false, textContent: '' });
+                    }}
+                    className="cursor-pointer text-[#71717A] hover:text-[#18181B]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
+              <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#18181B]">
+                {displayedOcr}
+              </pre>
             </div>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px] text-[#18181B]">
-              {ocrText}
-            </pre>
-          </div>
-        )}
+          );
+        })()}
       </div>
     );
   }
