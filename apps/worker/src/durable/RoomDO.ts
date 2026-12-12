@@ -312,8 +312,8 @@ export class RoomDO extends DurableObject<Env> {
 
   async getParticipantStatus(participantId: string) {
     const rows = this.sql
-      .exec<{ id: string; status: string; role: string; can_edit: number; removed_reason: string | null }>(
-        'SELECT id, status, role, can_edit, removed_reason FROM participants WHERE id = ?',
+      .exec<{ id: string; display_name: string; status: string; role: string; can_edit: number; removed_reason: string | null }>(
+        'SELECT id, display_name, status, role, can_edit, removed_reason FROM participants WHERE id = ?',
         participantId
       )
       .toArray();
@@ -376,7 +376,13 @@ export class RoomDO extends DurableObject<Env> {
       isActive: true,
     };
 
-    this.broadcastAdmitted({ type: 'DOCUMENT_ADDED', document: doc });
+    this.broadcastAdmitted({
+      type: 'DOCUMENT_ADDED',
+      document: doc,
+      actorId: params.participantId,
+      actorName: p.display_name,
+      actorRole: p.role,
+    });
     return { ok: true as const, document: doc };
   }
 
@@ -930,6 +936,9 @@ export class RoomDO extends DurableObject<Env> {
       case 'DELETE_DOCUMENT': {
         if (!sender.can_edit) return;
         if (msg.docId === 'wb-default') return;
+        const docRow = this.sql
+          .exec<{ title: string }>('SELECT title FROM documents WHERE id = ? LIMIT 1', msg.docId)
+          .toArray()[0];
         const res = this.sql.exec(
           "UPDATE documents SET is_active = 0 WHERE id = ? AND kind != 'whiteboard'",
           msg.docId
@@ -956,7 +965,13 @@ export class RoomDO extends DurableObject<Env> {
               // ignore malformed layout
             }
           }
-          this.broadcastAdmitted({ type: 'DOCUMENT_DELETED', docId: msg.docId });
+          this.broadcastAdmitted({
+            type: 'DOCUMENT_DELETED',
+            docId: msg.docId,
+            docTitle: docRow?.title ?? 'file',
+            actorId: sender.id,
+            actorName: attachment.displayName,
+          });
         }
         break;
       }

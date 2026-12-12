@@ -357,12 +357,42 @@ export default function RoomPage() {
               page_count: msg.document.pageCount,
             };
             s.addDocument(newDoc);
-            // Update presenter target and auto-show for followers / creator
-            s.applyPresenterNavigate(newDoc.id, 1);
+            const isSource = msg.actorId && msg.actorId === s.me?.id;
+            // Only auto-focus if the uploader is me, OR if the creator uploaded and I'm following.
+            // Never hijack the creator's view when an editor drops a new file!
+            if (isSource) {
+              s.setActiveView(newDoc.id, 1);
+              if (s.me?.role === 'creator') {
+                s.applyPresenterNavigate(newDoc.id, 1);
+              }
+            } else if (msg.actorRole === 'creator') {
+              s.applyPresenterNavigate(newDoc.id, 1);
+            }
+            if (!isSource) {
+              pushToast(
+                {
+                  kind: 'info',
+                  title: `${msg.actorName || 'Member'} added ${newDoc.title}`,
+                  body: 'Available now in Class Materials.',
+                },
+                'normal'
+              );
+            }
             break;
           }
           case 'DOCUMENT_DELETED': {
             s.removeDocument(msg.docId);
+            const isSource = msg.actorId && msg.actorId === s.me?.id;
+            if (!isSource) {
+              pushToast(
+                {
+                  kind: 'info',
+                  title: `${msg.actorName || 'Member'} dropped ${msg.docTitle || 'a file'}`,
+                  body: 'Removed from Class Materials.',
+                },
+                'normal'
+              );
+            }
             break;
           }
           case 'DOC_CONTENT_UPDATED': {
