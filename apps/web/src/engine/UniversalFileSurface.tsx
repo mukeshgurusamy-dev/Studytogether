@@ -55,6 +55,9 @@ interface UniversalFileSurfaceProps {
   darkMode?: boolean;
   isCreator?: boolean;
   followPresenter?: boolean;
+  syncScrollSend?: boolean;
+  syncScrollReceive?: boolean;
+  isConcurrentMode?: boolean;
   isSharedBoard?: boolean;
   canLiveEdit?: boolean;
   hasEditRole?: boolean;
@@ -214,6 +217,9 @@ export default function UniversalFileSurface({
   darkMode = false,
   isCreator = false,
   followPresenter = false,
+  syncScrollSend,
+  syncScrollReceive,
+  isConcurrentMode = false,
   isSharedBoard = false,
   canLiveEdit = true,
   hasEditRole = false,
@@ -304,10 +310,12 @@ export default function UniversalFileSurface({
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(1);
 
   const scrollBindKey = `${url}-${kind}-${loading}-${isEditing}-${remoteIsEditing}-${showWebPreview}-${renderMarkdown}-${zoom}`;
+  const shouldSendScroll = syncScrollSend ?? isCreator;
+  const shouldReceiveScroll = syncScrollReceive ?? followPresenter;
   useSmoothScrollSync({
     containerRef: scrollRef,
-    isCreator,
-    followPresenter,
+    isCreator: shouldSendScroll,
+    followPresenter: shouldReceiveScroll,
     syncedScroll,
     onSendScroll,
     bindKey: scrollBindKey,
@@ -315,8 +323,8 @@ export default function UniversalFileSurface({
 
   useSmoothScrollSync({
     containerRef: textareaRef,
-    isCreator,
-    followPresenter,
+    isCreator: shouldSendScroll,
+    followPresenter: shouldReceiveScroll,
     syncedScroll,
     onSendScroll,
     bindKey: scrollBindKey,
@@ -562,14 +570,18 @@ export default function UniversalFileSurface({
       }
       if (typeof syncedEdit.isEditing === 'boolean') {
         setRemoteIsEditing(syncedEdit.isEditing);
-        if (canLiveEdit) {
-          setIsEditing(syncedEdit.isEditing);
-        } else if (!syncedEdit.isEditing) {
-          setIsEditing(false);
+        // In "At a Time" concurrent mode, don't kick another active editor out of their textarea;
+        // in "One After Another" mode or viewer mode, mirror edit view smoothly.
+        if (!isConcurrentMode) {
+          if (canLiveEdit) {
+            setIsEditing(syncedEdit.isEditing);
+          } else if (!syncedEdit.isEditing) {
+            setIsEditing(false);
+          }
         }
       }
     }
-  }, [syncedEdit, isSharedBoard, followPresenter, isCreator, canLiveEdit, originalText]);
+  }, [syncedEdit, isSharedBoard, followPresenter, isCreator, canLiveEdit, isConcurrentMode, originalText]);
 
   // If editor leaves Follow Mode while editing a shared file, exit local edit mode cleanly
   useEffect(() => {

@@ -756,8 +756,11 @@ export default function PanelGrid({
                   pageNumber={panel.page}
                   zoom={effectiveZoom}
                   darkMode={isDark}
-                  isCreator={isScrollLeader}
-                  followPresenter={shouldFollowScroll}
+                  isCreator={isCreator}
+                  followPresenter={followPresenter}
+                  syncScrollSend={isScrollLeader}
+                  syncScrollReceive={shouldFollowScroll}
+                  isConcurrentMode={isConcurrentMode}
                   isSharedBoard={true}
                   canLiveEdit={canLiveEditOnPanel}
                   hasEditRole={canEdit}

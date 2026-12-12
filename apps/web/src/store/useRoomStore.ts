@@ -262,9 +262,10 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
       const pDocId = s.presenter?.docId ?? pPanels[0]?.docId ?? s.documents?.[0]?.id ?? 'wb-default';
       const pPage = s.presenter?.page ?? pPanels[0]?.page ?? 1;
       const isCreatorRole = s.me?.role === 'creator';
-      // Editors default to Private Draft Mode (even while following!) so their work stays private until "Show to Others";
-      // Creators default to Live Direct so teaching broadcasts immediately.
-      const nextDraftMode = prev.me ? prev.draftMode : !isCreatorRole;
+      const initialDocIsConcurrent = s.docCollab?.[pDocId]?.mode === 'concurrent';
+      // When "At a Time" (concurrent) is active, default to Live Direct so Creator & Editors reflect together immediately.
+      // Otherwise Editors default to Private Draft until Ctrl+S -> Push Live.
+      const nextDraftMode = prev.me ? prev.draftMode : !isCreatorRole && !initialDocIsConcurrent;
       const leadPanel: PanelConfig = {
         ...(pPanels[0] ?? { panelId: 'p1', docId: pDocId, page: pPage, videoTime: 0, isPlaying: false }),
         panelId: 'p1',
@@ -507,12 +508,19 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
     })),
 
   setDocCollab: (docId, collab) =>
-    set((state) => ({
-      docCollab: {
-        ...state.docCollab,
-        [docId]: collab,
-      },
-    })),
+    set((state) => {
+      const hasStaged =
+        state.stagedOps.length > 0 || Object.keys(state.stagedDocEdits).length > 0;
+      const shouldSwitchToLive =
+        collab.mode === 'concurrent' && !hasStaged && state.activeDocId === docId;
+      return {
+        docCollab: {
+          ...state.docCollab,
+          [docId]: collab,
+        },
+        draftMode: shouldSwitchToLive ? false : state.draftMode,
+      };
+    }),
 
   setLayout: (layout) => set({ panelCount: layout.panelCount, panels: layout.panels }),
 
