@@ -108,6 +108,7 @@ interface RoomStoreState {
   tool: DrawingTool;
   color: string;
   strokeSize: number;
+  fontSize: number;
   boardTheme: BoardTheme;
   boardTemplate: BoardTemplate;
   connectionState: 'connecting' | 'saved' | 'saving' | 'reconnecting' | 'ended';
@@ -134,6 +135,7 @@ interface RoomStoreState {
   setTool: (tool: DrawingTool) => void;
   setColor: (color: string) => void;
   setStrokeSize: (size: number) => void;
+  setFontSize: (size: number) => void;
   setBoardTheme: (theme: BoardTheme) => void;
   setBoardTemplate: (template: BoardTemplate) => void;
   setConnectionState: (s: RoomStoreState['connectionState']) => void;
@@ -166,6 +168,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   tool: 'pen',
   color: '#18181B',
   strokeSize: 4,
+  fontSize: 18,
   boardTheme: 'paper',
   boardTemplate: 'blank',
   connectionState: 'connecting',
@@ -192,6 +195,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setTool: (tool) => set({ tool }),
   setColor: (color) => set({ color }),
   setStrokeSize: (strokeSize) => set({ strokeSize }),
+  setFontSize: (fontSize) => set({ fontSize }),
   setBoardTheme: (boardTheme) => set({ boardTheme }),
   setBoardTemplate: (boardTemplate) => set({ boardTemplate }),
   setConnectionState: (connectionState) => set({ connectionState }),

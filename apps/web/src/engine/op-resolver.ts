@@ -71,7 +71,9 @@ export function resolveDrawableOperations(pageOps: RoomOperation[]): RoomOperati
     }
 
     if (op.kind === 'edit_text') {
-      const e = op.payload as { targetOpId?: string; text?: string } | undefined;
+      const e = op.payload as
+        | { targetOpId?: string; text?: string; fontSize?: number; color?: string }
+        | undefined;
       if (!e?.targetOpId || typeof e.text !== 'string') continue;
       const target = byId.get(e.targetOpId);
       if (target && target.kind === 'text') {
@@ -82,7 +84,37 @@ export function resolveDrawableOperations(pageOps: RoomOperation[]): RoomOperati
           color: string;
           fontSize: number;
         };
-        target.payload = { ...t, text: e.text };
+        target.payload = {
+          ...t,
+          text: e.text,
+          ...(typeof e.fontSize === 'number' ? { fontSize: e.fontSize } : {}),
+          ...(typeof e.color === 'string' ? { color: e.color } : {}),
+        };
+      }
+      continue;
+    }
+
+    if (op.kind === 'edit_style') {
+      const e = op.payload as
+        | { targetOpId?: string; size?: number; fontSize?: number; color?: string }
+        | undefined;
+      if (!e?.targetOpId) continue;
+      const target = byId.get(e.targetOpId);
+      if (!target) continue;
+      if (target.kind === 'stroke' || target.kind === 'highlighter' || target.kind === 'shape') {
+        const p = target.payload as { size: number; color: string; [k: string]: unknown };
+        target.payload = {
+          ...p,
+          ...(typeof e.size === 'number' ? { size: e.size } : {}),
+          ...(typeof e.color === 'string' ? { color: e.color } : {}),
+        };
+      } else if (target.kind === 'text') {
+        const t = target.payload as { fontSize: number; color: string; [k: string]: unknown };
+        target.payload = {
+          ...t,
+          ...(typeof e.fontSize === 'number' ? { fontSize: e.fontSize } : {}),
+          ...(typeof e.color === 'string' ? { color: e.color } : {}),
+        };
       }
       continue;
     }

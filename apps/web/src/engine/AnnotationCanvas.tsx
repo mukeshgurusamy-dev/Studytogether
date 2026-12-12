@@ -28,7 +28,15 @@ interface AnnotationCanvasProps {
     docId: string;
     docVersion: number;
     page: number;
-    kind: 'stroke' | 'highlighter' | 'shape' | 'text' | 'erase' | 'move' | 'edit_text';
+    kind:
+      | 'stroke'
+      | 'highlighter'
+      | 'shape'
+      | 'text'
+      | 'erase'
+      | 'move'
+      | 'edit_text'
+      | 'edit_style';
     payload: unknown;
   }) => void;
   onMoveOp?: (opId: string, dx: number, dy: number) => void;
@@ -658,14 +666,14 @@ export default function AnnotationCanvas({
           setTextEditor(null);
           return;
         }
-        const { color } = useRoomStore.getState();
+        const { color, fontSize } = useRoomStore.getState();
         setTextEditor({
           mode: 'create',
           x: pt[0],
           y: pt[1],
           value: '',
           color,
-          fontSize: 16,
+          fontSize,
         });
       }
     };
@@ -878,7 +886,7 @@ export default function AnnotationCanvas({
       <canvas ref={staticCanvasRef} className="pointer-events-none absolute inset-0 h-full w-full" />
       <canvas ref={activeCanvasRef} className={`absolute inset-0 h-full w-full ${cursorClass}`} />
 
-      {/* Selected Text Quick-Edit Pill (when selected via Select tool) */}
+      {/* Selected Element Quick-Style & Text Edit Pill (resize strokes/shapes/text or edit text) */}
       {canEdit &&
         activeTool === 'select' &&
         selectedOpId &&
@@ -886,44 +894,129 @@ export default function AnnotationCanvas({
         !localDraggingOpId &&
         (() => {
           const selOp = pageOpsMapRef.current.get(selectedOpId);
-          if (!selOp || selOp.kind !== 'text') return null;
-          const t = selOp.payload as {
-            x: number;
-            y: number;
-            text: string;
-            color: string;
-            fontSize: number;
+          if (!selOp) return null;
+          const hitBox = rbushRef.current.all().find((b) => b.opId === selectedOpId);
+          const anchorX = hitBox ? hitBox.minX : 0.1;
+          const anchorY = hitBox ? hitBox.minY : 0.1;
+
+          const commitStyleChange = (patch: { size?: number; fontSize?: number; color?: string }) => {
+            const { me } = useRoomStore.getState();
+            const opId = crypto.randomUUID();
+            const payload = { targetOpId: selOp.opId, ...patch };
+            useRoomStore.getState().addOperation({
+              seq: -1,
+              opId,
+              authorId: me?.id ?? 'me',
+              docId,
+              docVersion,
+              page,
+              kind: 'edit_style',
+              payload,
+            });
+            onCommitOpRef.current({
+              opId,
+              docId,
+              docVersion,
+              page,
+              kind: 'edit_style',
+              payload,
+            });
           };
-          return (
-            <div
-              style={{
-                left: `${Math.min(86, Math.max(2, t.x * 100))}%`,
-                top: `${Math.max(3, t.y * 100 - 4.5)}%`,
-              }}
-              onPointerDown={(e) => e.stopPropagation()}
-              onPointerUp={(e) => e.stopPropagation()}
-              onClick={(e) => e.stopPropagation()}
-              className="pointer-events-auto absolute z-30 flex -translate-y-full items-center gap-1 rounded-md border border-[#2563EB] bg-[#2563EB] px-2 py-0.5 text-[11px] font-semibold text-white shadow-md"
-            >
-              <button
-                type="button"
-                onClick={() =>
-                  setTextEditor({
-                    mode: 'edit',
-                    targetOpId: selOp.opId,
-                    x: t.x,
-                    y: t.y,
-                    value: t.text,
-                    color: t.color,
-                    fontSize: t.fontSize,
-                  })
-                }
-                className="cursor-pointer hover:underline"
+
+          if (selOp.kind === 'text') {
+            const t = selOp.payload as {
+              x: number;
+              y: number;
+              text: string;
+              color: string;
+              fontSize: number;
+            };
+            return (
+              <div
+                style={{
+                  left: `${Math.min(78, Math.max(2, t.x * 100))}%`,
+                  top: `${Math.max(4, t.y * 100 - 4.5)}%`,
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className={`pointer-events-auto absolute z-30 flex -translate-y-full items-center gap-1.5 rounded-lg border border-[#2563EB] px-2 py-1 text-[11px] font-semibold shadow-md ${
+                  boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'
+                }`}
               >
-                Edit text
-              </button>
-            </div>
-          );
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTextEditor({
+                      mode: 'edit',
+                      targetOpId: selOp.opId,
+                      x: t.x,
+                      y: t.y,
+                      value: t.text,
+                      color: t.color,
+                      fontSize: t.fontSize,
+                    })
+                  }
+                  className="cursor-pointer rounded bg-[#2563EB] px-2 py-0.5 text-white hover:bg-[#1D4ED8]"
+                >
+                  Edit text
+                </button>
+                <button
+                  type="button"
+                  onClick={() => commitStyleChange({ fontSize: Math.max(10, t.fontSize - 2) })}
+                  title="Decrease text size"
+                  className="cursor-pointer rounded border border-current/20 px-1.5 py-0.5 hover:bg-blue-500/10"
+                >
+                  A-
+                </button>
+                <span className="font-mono text-[10px]">{t.fontSize}px</span>
+                <button
+                  type="button"
+                  onClick={() => commitStyleChange({ fontSize: Math.min(64, t.fontSize + 2) })}
+                  title="Increase text size"
+                  className="cursor-pointer rounded border border-current/20 px-1.5 py-0.5 hover:bg-blue-500/10"
+                >
+                  A+
+                </button>
+              </div>
+            );
+          }
+
+          if (selOp.kind === 'stroke' || selOp.kind === 'highlighter' || selOp.kind === 'shape') {
+            const p = selOp.payload as { size: number; color: string };
+            return (
+              <div
+                style={{
+                  left: `${Math.min(78, Math.max(2, anchorX * 100))}%`,
+                  top: `${Math.max(4, anchorY * 100 - 1.5)}%`,
+                }}
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className={`pointer-events-auto absolute z-30 flex -translate-y-full items-center gap-1.5 rounded-lg border border-[#2563EB] px-2 py-1 text-[11px] font-semibold shadow-md ${
+                  boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'
+                }`}
+              >
+                <span className="text-[10px] opacity-75">Thickness</span>
+                <button
+                  type="button"
+                  onClick={() => commitStyleChange({ size: Math.max(1, p.size - 1) })}
+                  className="cursor-pointer rounded border border-current/20 px-1.5 py-0.5 hover:bg-blue-500/10"
+                >
+                  −
+                </button>
+                <span className="font-mono text-[10px]">{p.size}px</span>
+                <button
+                  type="button"
+                  onClick={() => commitStyleChange({ size: Math.min(32, p.size + 1) })}
+                  className="cursor-pointer rounded border border-current/20 px-1.5 py-0.5 hover:bg-blue-500/10"
+                >
+                  +
+                </button>
+              </div>
+            );
+          }
+          return null;
         })()}
 
       {/* Inline Text Label Creator / Editor */}
@@ -966,6 +1059,8 @@ export default function AnnotationCanvas({
                 const payload = {
                   targetOpId: textEditor.targetOpId,
                   text: trimmed,
+                  fontSize: textEditor.fontSize,
+                  color: textEditor.color,
                 };
                 useRoomStore.getState().addOperation({
                   seq: -1,
@@ -1013,10 +1108,35 @@ export default function AnnotationCanvas({
               }
             }}
             placeholder={textEditor.mode === 'edit' ? 'Edit label...' : 'Type label...'}
-            className={`w-48 rounded px-2 py-1 text-xs font-medium focus:outline-none ${
+            className={`w-44 rounded px-2 py-1 text-xs font-medium focus:outline-none ${
               boardTheme === 'dark' ? 'bg-zinc-800 text-zinc-100' : 'bg-white text-[#18181B]'
             }`}
           />
+          <button
+            type="button"
+            title="Decrease font size"
+            onClick={() =>
+              setTextEditor((prev) =>
+                prev ? { ...prev, fontSize: Math.max(10, prev.fontSize - 2) } : null
+              )
+            }
+            className="cursor-pointer rounded border border-current/20 px-1.5 py-0.5 text-[10px] font-bold hover:bg-blue-500/10"
+          >
+            A-
+          </button>
+          <span className="font-mono text-[10px] font-semibold">{textEditor.fontSize}px</span>
+          <button
+            type="button"
+            title="Increase font size"
+            onClick={() =>
+              setTextEditor((prev) =>
+                prev ? { ...prev, fontSize: Math.min(64, prev.fontSize + 2) } : null
+              )
+            }
+            className="cursor-pointer rounded border border-current/20 px-1.5 py-0.5 text-[10px] font-bold hover:bg-blue-500/10"
+          >
+            A+
+          </button>
           <button
             type="submit"
             className="cursor-pointer rounded bg-[#2563EB] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"

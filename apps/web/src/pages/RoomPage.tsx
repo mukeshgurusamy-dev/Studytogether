@@ -2032,7 +2032,7 @@ export default function RoomPage() {
                   <button
                     key={c}
                     onClick={() => store.setColor(c)}
-                    className={`h-5 w-5 cursor-pointer rounded-full border ${
+                    className={`h-5 w-5 shrink-0 cursor-pointer rounded-full border ${
                       store.color === c
                         ? 'ring-2 ring-[#2563EB] ring-offset-1'
                         : store.boardTheme === 'dark'
@@ -2043,6 +2043,71 @@ export default function RoomPage() {
                   />
                 );
               })}
+              <div className={`mx-1 h-4 w-px shrink-0 ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
+              {store.tool === 'text' ? (
+                <div
+                  title="Text label font size"
+                  className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11px]"
+                >
+                  <span className="text-[10px] font-semibold opacity-75">Text</span>
+                  <input
+                    type="range"
+                    min={10}
+                    max={56}
+                    step={2}
+                    value={store.fontSize}
+                    onChange={(e) => store.setFontSize(Number(e.target.value))}
+                    className="h-1.5 w-20 cursor-pointer accent-[#2563EB]"
+                  />
+                  <span className="w-8 font-mono text-[10px] font-semibold">
+                    {store.fontSize}px
+                  </span>
+                </div>
+              ) : (
+                <div
+                  title="Pen, highlighter, arrow & rectangle thickness"
+                  className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11px]"
+                >
+                  <span className="text-[10px] font-semibold opacity-75">Size</span>
+                  {[2, 4, 8, 14].map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => store.setStrokeSize(sz)}
+                      title={`${sz}px thickness`}
+                      className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded ${
+                        store.strokeSize === sz
+                          ? store.boardTheme === 'dark'
+                            ? 'bg-blue-500/25 text-blue-300'
+                            : 'bg-[#EFF6FF] text-[#2563EB]'
+                          : store.boardTheme === 'dark'
+                          ? 'hover:bg-zinc-800'
+                          : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
+                      <span
+                        className="rounded-full bg-current"
+                        style={{
+                          width: `${Math.min(14, Math.max(3, sz))}px`,
+                          height: `${Math.min(14, Math.max(3, sz))}px`,
+                        }}
+                      />
+                    </button>
+                  ))}
+                  <input
+                    type="range"
+                    min={1}
+                    max={28}
+                    step={1}
+                    value={store.strokeSize}
+                    onChange={(e) => store.setStrokeSize(Number(e.target.value))}
+                    className="h-1.5 w-16 cursor-pointer accent-[#2563EB]"
+                  />
+                  <span className="w-7 font-mono text-[10px] font-semibold">
+                    {store.strokeSize}px
+                  </span>
+                </div>
+              )}
               <button
                 onClick={() => sendWs({ type: 'OP_UNDO' })}
                 title="Undo my last action (Ctrl+Z)"
