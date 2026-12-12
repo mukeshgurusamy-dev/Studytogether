@@ -369,7 +369,7 @@ export default function PanelGrid({
                   }
                 />
               ) : (
-                <>
+                <div className="relative w-full min-h-full">
                   {doc.kind === 'pdf' && doc.r2_key ? (
                     <PdfSurface
                       url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
@@ -435,7 +435,7 @@ export default function PanelGrid({
                     />
                     <CursorOverlay cursors={remoteCursors} docId={doc.id} page={panel.page} />
                   </div>
-                </>
+                </div>
               )}
             </PanelBodyScrollContainer>
           </div>

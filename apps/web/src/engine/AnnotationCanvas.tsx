@@ -70,10 +70,12 @@ export default function AnnotationCanvas({
   const pageOpsMapRef = useRef<Map<string, RoomOperation>>(new Map());
 
   const operations = useRoomStore((s) => s.operations);
+  const liveDraws = useRoomStore((s) => s.liveDraws);
   const questions = useRoomStore((s) => s.questions);
   const activeTool = useRoomStore((s) => s.tool);
   const boardTheme = useRoomStore((s) => s.boardTheme);
   const [sizeVersion, setSizeVersion] = useState(0);
+  const [localDraggingOpId, setLocalDraggingOpId] = useState<string | null>(null);
 
   // Keep static & active canvases 1:1 pixel-exact whenever container resizes (e.g. image/PDF load)
   useEffect(() => {
@@ -118,6 +120,25 @@ export default function AnnotationCanvas({
     [questions, docId, docVersion, page]
   );
 
+  const hiddenDraggingOpIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (localDraggingOpId) ids.add(localDraggingOpId);
+    const nowMs = Date.now();
+    for (const draw of Object.values(liveDraws)) {
+      if (
+        draw.kind === 'move' &&
+        draw.docId === docId &&
+        draw.docVersion === docVersion &&
+        draw.page === page &&
+        nowMs - draw.updatedAt <= 4000
+      ) {
+        const opId = (draw.payload as { opId?: string } | undefined)?.opId;
+        if (opId) ids.add(opId);
+      }
+    }
+    return ids;
+  }, [localDraggingOpId, liveDraws, docId, docVersion, page]);
+
   // Redraw static layer & rebuild RBush spatial index only when committed ops change
   useEffect(() => {
     const canvas = staticCanvasRef.current;
@@ -151,17 +172,20 @@ export default function AnnotationCanvas({
     for (const op of pageOps) {
       if (op.kind === 'erase' || erasedIds.has(op.opId)) continue;
       opMap.set(op.opId, op);
+      const isHiddenDuringDrag = hiddenDraggingOpIds.has(op.opId);
       if (op.kind === 'stroke' || op.kind === 'highlighter') {
         const p = op.payload as { points: NormalizedPoint[]; color: string; size: number };
-        renderNormalizedStrokeToCanvas(
-          ctx,
-          p.points,
-          rect.width,
-          rect.height,
-          adaptColor(p.color),
-          p.size,
-          op.kind === 'highlighter'
-        );
+        if (!isHiddenDuringDrag) {
+          renderNormalizedStrokeToCanvas(
+            ctx,
+            p.points,
+            rect.width,
+            rect.height,
+            adaptColor(p.color),
+            p.size,
+            op.kind === 'highlighter'
+          );
+        }
         let minX = 1, minY = 1, maxX = 0, maxY = 0;
         for (const [x, y] of p.points) {
           if (x < minX) minX = x;
@@ -180,29 +204,31 @@ export default function AnnotationCanvas({
           color: string;
           size: number;
         };
-        const x1 = s.x1 * rect.width;
-        const y1 = s.y1 * rect.height;
-        const x2 = s.x2 * rect.width;
-        const y2 = s.y2 * rect.height;
-        ctx.save();
-        ctx.strokeStyle = adaptColor(s.color);
-        ctx.lineWidth = s.size;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        if (s.shape === 'rect') {
-          ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
-        } else {
-          ctx.beginPath();
-          ctx.moveTo(x1, y1);
-          ctx.lineTo(x2, y2);
-          const angle = Math.atan2(y2 - y1, x2 - x1);
-          const head = 10 + s.size;
-          ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
-          ctx.moveTo(x2, y2);
-          ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
-          ctx.stroke();
+        if (!isHiddenDuringDrag) {
+          const x1 = s.x1 * rect.width;
+          const y1 = s.y1 * rect.height;
+          const x2 = s.x2 * rect.width;
+          const y2 = s.y2 * rect.height;
+          ctx.save();
+          ctx.strokeStyle = adaptColor(s.color);
+          ctx.lineWidth = s.size;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          if (s.shape === 'rect') {
+            ctx.strokeRect(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(x1, y1);
+            ctx.lineTo(x2, y2);
+            const angle = Math.atan2(y2 - y1, x2 - x1);
+            const head = 10 + s.size;
+            ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
+            ctx.moveTo(x2, y2);
+            ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
+            ctx.stroke();
+          }
+          ctx.restore();
         }
-        ctx.restore();
         tree.insert({
           minX: Math.min(s.x1, s.x2),
           minY: Math.min(s.y1, s.y2),
@@ -221,22 +247,27 @@ export default function AnnotationCanvas({
         const px = t.x * rect.width;
         const py = t.y * rect.height;
         ctx.save();
-        ctx.fillStyle = adaptColor(t.color);
         ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
-        ctx.fillText(t.text, px, py);
+        const measuredW = ctx.measureText(t.text).width;
+        if (!isHiddenDuringDrag) {
+          ctx.fillStyle = adaptColor(t.color);
+          ctx.fillText(t.text, px, py);
+        }
         ctx.restore();
+        const normW = Math.max(0.06, measuredW / Math.max(1, rect.width));
+        const normH = Math.max(0.03, (t.fontSize * 1.25) / Math.max(1, rect.height));
         tree.insert({
-          minX: Math.max(0, t.x - 0.02),
-          minY: Math.max(0, t.y - 0.03),
-          maxX: Math.min(1, t.x + 0.15),
-          maxY: Math.min(1, t.y + 0.02),
+          minX: Math.max(0, t.x - 0.008),
+          minY: Math.max(0, t.y - normH),
+          maxX: Math.min(1, t.x + normW + 0.008),
+          maxY: Math.min(1, t.y + 0.012),
           opId: op.opId,
         });
       }
     }
     rbushRef.current = tree;
     pageOpsMapRef.current = opMap;
-  }, [pageOps, docId, docVersion, page, sizeVersion, boardTheme]);
+  }, [pageOps, docId, docVersion, page, sizeVersion, boardTheme, hiddenDraggingOpIds]);
 
   // Active 120Hz pointer loop
   useEffect(() => {
@@ -542,6 +573,7 @@ export default function AnnotationCanvas({
               dx: 0,
               dy: 0,
             };
+            setLocalDraggingOpId(op.opId);
           }
         }
         return;
@@ -670,6 +702,7 @@ export default function AnnotationCanvas({
       if (draggingOpRef.current) {
         const { op, dx, dy } = draggingOpRef.current;
         draggingOpRef.current = null;
+        setLocalDraggingOpId(null);
         onLiveDrawRef.current?.('clear');
         if (Math.hypot(dx, dy) > 0.002) {
           const clamp = (v: number) => Math.min(1, Math.max(0, v));

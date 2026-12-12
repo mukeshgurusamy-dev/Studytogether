@@ -94,9 +94,9 @@ function SingleRemoteCursor({
       }`}
     >
       {cursor.isLaser ? (
-        <div className="flex items-center gap-1.5 -translate-x-1/2 -translate-y-1/2">
-          <span className="h-3.5 w-3.5 shrink-0 rounded-full bg-red-500 ring-4 ring-red-500/30" />
-          <span className="whitespace-nowrap rounded-md bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-sm">
+        <div className="relative">
+          <span className="block h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500 ring-4 ring-red-500/35 shadow-sm" />
+          <span className="absolute left-3 top-0 -translate-y-1/2 whitespace-nowrap rounded-md bg-red-600 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-sm">
             {label}
           </span>
         </div>
