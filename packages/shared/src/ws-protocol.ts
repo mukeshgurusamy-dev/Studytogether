@@ -77,6 +77,7 @@ export const ClientWsMessageSchema = z.discriminatedUnion('type', [
     docId: z.string().min(1),
     scrollRatioY: z.number().min(0).max(1),
     scrollRatioX: z.number().min(0).max(1),
+    zoom: z.number().min(0.5).max(3).optional(),
   }),
   z.object({
     type: z.literal('VIDEO_SYNC'),

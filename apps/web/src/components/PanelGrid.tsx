@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Maximize2, Minimize2, ChevronLeft, ChevronRight, ScanText, X } from 'lucide-react';
+import { Maximize2, Minimize2, ChevronLeft, ChevronRight, ScanText, X, ZoomIn, ZoomOut } from 'lucide-react';
 import type { PanelConfig } from '@studytogether/shared';
 import AnnotationCanvas from '../engine/AnnotationCanvas';
 import CursorOverlay, { type RemoteCursorState } from '../engine/CursorOverlay';
@@ -87,7 +87,8 @@ interface PanelGridProps {
     panelId: string,
     docId: string,
     scrollRatioY: number,
-    scrollRatioX: number
+    scrollRatioX: number,
+    zoom?: number
   ) => void;
   renderMediaPanel?: (panel: PanelConfig, doc: RoomDocument) => React.ReactNode;
 }
@@ -95,15 +96,18 @@ interface PanelGridProps {
 function PanelBodyScrollContainer({
   panelId,
   docId,
+  zoom,
   darkMode,
   isCreator,
   followPresenter,
   syncedScroll,
   onPresenterScroll,
+  onWheelZoom,
   children,
 }: {
   panelId: string;
   docId: string;
+  zoom: number;
   darkMode: boolean;
   isCreator: boolean;
   followPresenter: boolean;
@@ -112,24 +116,36 @@ function PanelBodyScrollContainer({
     panelId: string,
     docId: string,
     scrollRatioY: number,
-    scrollRatioX: number
+    scrollRatioX: number,
+    zoom?: number
   ) => void;
+  onWheelZoom?: (delta: number) => void;
   children: React.ReactNode;
 }) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
   useSmoothScrollSync({
     containerRef: bodyRef,
     isCreator,
     followPresenter,
     syncedScroll: syncedScroll && syncedScroll.docId === docId ? syncedScroll : undefined,
     onSendScroll: onPresenterScroll
-      ? (ratioY, ratioX) => onPresenterScroll(panelId, docId, ratioY, ratioX)
+      ? (ratioY, ratioX) => onPresenterScroll(panelId, docId, ratioY, ratioX, zoomRef.current)
       : undefined,
+    bindKey: `${docId}-${zoom}`,
   });
 
   return (
     <div
       ref={bodyRef}
+      onWheel={(e) => {
+        if ((e.ctrlKey || e.metaKey) && onWheelZoom) {
+          e.preventDefault();
+          onWheelZoom(e.deltaY < 0 ? 0.15 : -0.15);
+        }
+      }}
       className={`relative min-h-0 flex-1 overflow-auto ${darkMode ? 'bg-[#141417]' : 'bg-white'}`}
     >
       {children}
@@ -163,6 +179,7 @@ export default function PanelGrid({
   const boardTheme = useRoomStore((s) => s.boardTheme);
   const boardTemplate = useRoomStore((s) => s.boardTemplate);
   const [pdfPageCounts, setPdfPageCounts] = useState<Record<string, number>>({});
+  const [localZooms, setLocalZooms] = useState<Record<string, number>>({});
   const [ocrProgressMap, setOcrProgressMap] = useState<Record<string, number>>({});
   const [ocrResults, setOcrResults] = useState<Record<string, string>>({});
 
@@ -228,6 +245,23 @@ export default function PanelGrid({
         const isFocused = focusedPanelId === panel.panelId;
         // On mobile (<768px), enforce Single-Focus Stage to prevent split-attention overload
         const mobileVisibilityClass = !focusedPanelId && idx > 0 ? 'hidden md:flex' : 'flex';
+        const syncedPanelScroll = presenterScrolls[panel.panelId];
+        const presenterZoom =
+          syncedPanelScroll?.docId === doc.id && typeof syncedPanelScroll.zoom === 'number'
+            ? syncedPanelScroll.zoom
+            : 1;
+        const effectiveZoom =
+          !isCreator && followPresenter ? presenterZoom : localZooms[panel.panelId] ?? 1;
+
+        const updatePanelZoom = (nextRaw: number) => {
+          const clamped = Math.round(Math.min(3, Math.max(0.5, nextRaw)) * 100) / 100;
+          setLocalZooms((prev) => ({ ...prev, [panel.panelId]: clamped }));
+          if (isCreator && onPresenterScroll) {
+            const prevRatioY = syncedPanelScroll?.docId === doc.id ? syncedPanelScroll.scrollRatioY : 0;
+            const prevRatioX = syncedPanelScroll?.docId === doc.id ? syncedPanelScroll.scrollRatioX : 0;
+            onPresenterScroll(panel.panelId, doc.id, prevRatioY, prevRatioX, clamped);
+          }
+        };
 
         return (
           <div
@@ -325,15 +359,62 @@ export default function PanelGrid({
                 })()}
               </div>
 
-              <button
-                onClick={() => onToggleFocus(isFocused ? null : panel.panelId)}
-                title={isFocused ? 'Restore grid' : 'Focus panel'}
-                className={`rounded p-1 ${
-                  isDark ? 'text-zinc-300 hover:bg-zinc-800' : 'text-[#52525B] hover:bg-[#E2DFD7]'
-                }`}
-              >
-                {isFocused ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-              </button>
+              <div className="flex items-center gap-1">
+                {(!followPresenter || isCreator) ? (
+                  <div
+                    className={`inline-flex items-center rounded border px-1 py-0.5 text-[11px] ${
+                      isDark ? 'border-zinc-700 bg-zinc-900 text-zinc-200' : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => updatePanelZoom(effectiveZoom - 0.25)}
+                      disabled={effectiveZoom <= 0.5}
+                      title="Zoom out"
+                      className="cursor-pointer rounded p-0.5 hover:text-[#2563EB] disabled:opacity-35"
+                    >
+                      <ZoomOut className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updatePanelZoom(1)}
+                      title="Reset zoom to 100%"
+                      className="cursor-pointer px-1 font-mono text-[10px] font-semibold"
+                    >
+                      {Math.round(effectiveZoom * 100)}%
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updatePanelZoom(effectiveZoom + 0.25)}
+                      disabled={effectiveZoom >= 3}
+                      title="Zoom in"
+                      className="cursor-pointer rounded p-0.5 hover:text-[#2563EB] disabled:opacity-35"
+                    >
+                      <ZoomIn className="h-3 w-3" />
+                    </button>
+                  </div>
+                ) : (
+                  Math.abs(effectiveZoom - 1) > 0.01 && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                        isDark ? 'bg-zinc-800 text-blue-300' : 'bg-[#EFF6FF] text-[#2563EB]'
+                      }`}
+                    >
+                      {Math.round(effectiveZoom * 100)}%
+                    </span>
+                  )
+                )}
+
+                <button
+                  onClick={() => onToggleFocus(isFocused ? null : panel.panelId)}
+                  title={isFocused ? 'Restore grid' : 'Focus panel'}
+                  className={`rounded p-1 ${
+                    isDark ? 'text-zinc-300 hover:bg-zinc-800' : 'text-[#52525B] hover:bg-[#E2DFD7]'
+                  }`}
+                >
+                  {isFocused ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                </button>
+              </div>
             </div>
 
             {(() => {
@@ -382,11 +463,17 @@ export default function PanelGrid({
             <PanelBodyScrollContainer
               panelId={panel.panelId}
               docId={doc.id}
+              zoom={effectiveZoom}
               darkMode={isDark}
               isCreator={isCreator}
               followPresenter={followPresenter}
               syncedScroll={presenterScrolls[panel.panelId]}
               onPresenterScroll={onPresenterScroll}
+              onWheelZoom={
+                isCreator || !followPresenter
+                  ? (delta) => updatePanelZoom(effectiveZoom + delta)
+                  : undefined
+              }
             >
               {isMediaViewOnly && renderMediaPanel ? (
                 renderMediaPanel(panel, doc)
@@ -395,6 +482,7 @@ export default function PanelGrid({
                   url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                   filename={doc.title}
                   pageNumber={panel.page}
+                  zoom={effectiveZoom}
                   darkMode={isDark}
                   isCreator={isCreator}
                   followPresenter={followPresenter}
@@ -445,6 +533,7 @@ export default function PanelGrid({
                         url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                         alt={doc.title}
                         darkMode={isDark}
+                        zoom={effectiveZoom}
                       >
                         {overlayLayer}
                       </ImageSurface>
@@ -454,11 +543,14 @@ export default function PanelGrid({
                   if (doc.kind === 'pdf' && doc.r2_key) {
                     return (
                       <div
-                        className={`flex min-h-full w-full items-start justify-center p-2 ${
+                        className={`flex min-h-full min-w-full items-start justify-center p-2 ${
                           isDark ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
                         }`}
                       >
-                        <div className="relative mx-auto w-full">
+                        <div
+                          className="relative mx-auto"
+                          style={{ width: `${Math.round(effectiveZoom * 100)}%` }}
+                        >
                           <PdfSurface
                             url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
                             pageNumber={panel.page}
@@ -473,14 +565,17 @@ export default function PanelGrid({
 
                   return (
                     <div
-                      className={`flex min-h-full w-full items-start justify-center p-1.5 ${
+                      className={`flex min-h-full min-w-full items-start justify-center p-1.5 ${
                         isDark ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
                       }`}
                     >
                       {/* Canonical 16:10 Virtual Whiteboard Stage — identical aspect ratio across all screens */}
                       <div
-                        className="relative mx-auto aspect-[16/10] w-full rounded-lg shadow-xs transition-colors duration-200"
-                        style={getWhiteboardSurfaceStyle(boardTheme, boardTemplate)}
+                        className="relative mx-auto aspect-[16/10] shrink-0 rounded-lg shadow-xs transition-colors duration-200"
+                        style={{
+                          ...getWhiteboardSurfaceStyle(boardTheme, boardTemplate),
+                          width: `${Math.round(effectiveZoom * 100)}%`,
+                        }}
                       >
                         {boardTemplate === 'cornell' && (
                           <>

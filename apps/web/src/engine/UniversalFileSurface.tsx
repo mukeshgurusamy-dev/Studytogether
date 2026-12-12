@@ -37,6 +37,7 @@ interface UniversalFileSurfaceProps {
   url: string;
   filename: string;
   pageNumber?: number;
+  zoom?: number;
   darkMode?: boolean;
   isCreator?: boolean;
   followPresenter?: boolean;
@@ -200,6 +201,7 @@ export default function UniversalFileSurface({
   url,
   filename,
   pageNumber = 1,
+  zoom = 1,
   darkMode = false,
   isCreator = false,
   followPresenter = false,
@@ -215,22 +217,6 @@ export default function UniversalFileSurface({
   const syncTimerRef = useRef<number | null>(null);
   const onSyncEditRef = useRef(onSyncEdit);
   onSyncEditRef.current = onSyncEdit;
-
-  useSmoothScrollSync({
-    containerRef: scrollRef,
-    isCreator,
-    followPresenter,
-    syncedScroll,
-    onSendScroll,
-  });
-
-  useSmoothScrollSync({
-    containerRef: textareaRef,
-    isCreator,
-    followPresenter,
-    syncedScroll,
-    onSendScroll,
-  });
 
   const scheduleSync = (edit: { isTable: boolean; textContent?: string; tableRows?: string[][] }) => {
     if (!onSyncEditRef.current) return;
@@ -279,6 +265,25 @@ export default function UniversalFileSurface({
   const [ocrText, setOcrText] = useState<string | null>(null);
   const [pdfPage, setPdfPage] = useState<number>(pageNumber);
   const [pdfTotalPages, setPdfTotalPages] = useState<number>(1);
+
+  const scrollBindKey = `${url}-${kind}-${loading}-${isEditing}-${showWebPreview}-${renderMarkdown}-${zoom}`;
+  useSmoothScrollSync({
+    containerRef: scrollRef,
+    isCreator,
+    followPresenter,
+    syncedScroll,
+    onSendScroll,
+    bindKey: scrollBindKey,
+  });
+
+  useSmoothScrollSync({
+    containerRef: textareaRef,
+    isCreator,
+    followPresenter,
+    syncedScroll,
+    onSendScroll,
+    bindKey: scrollBindKey,
+  });
 
   useEffect(() => {
     setPdfPage(pageNumber);
@@ -775,6 +780,7 @@ export default function UniversalFileSurface({
   // Interactive Viewer + In-Place Editor for Code, JSON, XML/Markup, CSV/XLSX, and DOCX
   return (
     <div
+      style={Math.abs(zoom - 1) > 0.01 ? ({ zoom } as React.CSSProperties) : undefined}
       className={`flex h-full min-h-[420px] flex-col ${
         darkMode ? 'bg-[#141417] text-zinc-100' : 'bg-white text-[#18181B]'
       }`}

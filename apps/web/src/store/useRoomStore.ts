@@ -88,6 +88,7 @@ export interface PresenterScrollState {
   docId: string;
   scrollRatioY: number;
   scrollRatioX: number;
+  zoom?: number;
   updatedAt: number;
 }
 
@@ -216,6 +217,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
         presenterPanelCount: pCount,
         presenterPanels: pPanels.map((p) => ({ ...p })),
         boardTemplate: (s.boardTemplate as BoardTemplate) ?? 'blank',
+        presenterScrolls: s.presenterScrolls ?? {},
         presenterDocId: pDocId,
         presenterPage: pPage,
         operations: (s.operations ?? []).map((o: any) => ({

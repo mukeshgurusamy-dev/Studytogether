@@ -541,6 +541,7 @@ export class RoomDO extends DurableObject<Env> {
 
     const layoutRaw = this.getMeta('layout');
     const presenterRaw = this.getMeta('presenterDoc');
+    const presenterScrollsRaw = this.getMeta('state:presenterScrolls');
     const screenShareRaw = this.getMeta('screenShare');
     const timerRaw = this.getMeta('state:timer');
     const editRows = this.sql
@@ -569,6 +570,7 @@ export class RoomDO extends DurableObject<Env> {
       layout: layoutRaw ? JSON.parse(layoutRaw) : { panelCount: 1, panels: [] },
       boardTemplate: this.getMeta('state:boardTemplate') ?? 'blank',
       presenter: presenterRaw ? JSON.parse(presenterRaw) : null,
+      presenterScrolls: presenterScrollsRaw ? JSON.parse(presenterScrollsRaw) : {},
       screenShare: screenShareRaw ? JSON.parse(screenShareRaw) : { active: false },
       timer: timerRaw
         ? JSON.parse(timerRaw)
@@ -1003,6 +1005,21 @@ export class RoomDO extends DurableObject<Env> {
       }
       case 'PRESENTER_SCROLL': {
         if (sender.role !== 'creator') return;
+        let scrollsMap: Record<string, unknown> = {};
+        try {
+          const raw = this.getMeta('state:presenterScrolls');
+          if (raw) scrollsMap = JSON.parse(raw);
+        } catch {
+          // ignore
+        }
+        scrollsMap[msg.panelId] = {
+          docId: msg.docId,
+          scrollRatioY: msg.scrollRatioY,
+          scrollRatioX: msg.scrollRatioX,
+          ...(typeof msg.zoom === 'number' ? { zoom: msg.zoom } : {}),
+          updatedAt: Date.now(),
+        };
+        this.setMeta('state:presenterScrolls', JSON.stringify(scrollsMap));
         this.broadcastAdmitted(
           {
             type: 'PRESENTER_SCROLLED',
@@ -1010,6 +1027,7 @@ export class RoomDO extends DurableObject<Env> {
             docId: msg.docId,
             scrollRatioY: msg.scrollRatioY,
             scrollRatioX: msg.scrollRatioX,
+            ...(typeof msg.zoom === 'number' ? { zoom: msg.zoom } : {}),
           },
           sender.id
         );

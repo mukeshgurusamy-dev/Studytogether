@@ -407,6 +407,12 @@ export default function RoomPage() {
               docId: msg.docId,
               scrollRatioY: msg.scrollRatioY,
               scrollRatioX: msg.scrollRatioX,
+              zoom:
+                typeof msg.zoom === 'number'
+                  ? msg.zoom
+                  : s.presenterScrolls[msg.panelId]?.docId === msg.docId
+                  ? s.presenterScrolls[msg.panelId]?.zoom
+                  : undefined,
               updatedAt: Date.now(),
             });
             break;
@@ -2163,15 +2169,32 @@ export default function RoomPage() {
                   store.setDocEdit(docId, { ...edit, updatedAt: Date.now() });
                   sendWs({ type: 'DOC_CONTENT_SYNC', docId, ...edit });
                 }}
-                onPresenterScroll={(panelId, docId, scrollRatioY, scrollRatioX) =>
+                onPresenterScroll={(panelId, docId, scrollRatioY, scrollRatioX, zoom) => {
+                  store.setPresenterScroll(panelId, {
+                    docId,
+                    scrollRatioY,
+                    scrollRatioX,
+                    zoom:
+                      typeof zoom === 'number'
+                        ? zoom
+                        : store.presenterScrolls[panelId]?.docId === docId
+                        ? store.presenterScrolls[panelId]?.zoom
+                        : undefined,
+                    updatedAt: Date.now(),
+                  });
                   sendWs({
                     type: 'PRESENTER_SCROLL',
                     panelId,
                     docId,
                     scrollRatioY,
                     scrollRatioX,
-                  })
-                }
+                    ...(typeof zoom === 'number'
+                      ? { zoom }
+                      : typeof store.presenterScrolls[panelId]?.zoom === 'number'
+                      ? { zoom: store.presenterScrolls[panelId]?.zoom }
+                      : {}),
+                  });
+                }}
                 renderMediaPanel={(_panel, doc) =>
                   doc.kind === 'video' && doc.r2_key ? (
                     <VideoSurface
