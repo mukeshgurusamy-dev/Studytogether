@@ -417,74 +417,104 @@ export default function PanelGrid({
                   }
                 />
               ) : (
-                <div className="relative w-full min-h-full">
-                  {doc.kind === 'pdf' && doc.r2_key ? (
-                    <PdfSurface
-                      url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
-                      pageNumber={panel.page}
-                      darkMode={isDark}
-                      onPageCount={getPageCountHandler(doc.id)}
-                    />
-                  ) : doc.kind === 'image' && doc.r2_key ? (
-                    <ImageSurface
-                      url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
-                      alt={doc.title}
-                    />
-                  ) : (
-                    <div
-                      className="relative min-h-[600px] h-full w-full transition-colors duration-200"
-                      style={getWhiteboardSurfaceStyle(boardTheme, boardTemplate)}
-                    >
-                      {boardTemplate === 'cornell' && (
-                        <>
-                          <div
-                            className={`pointer-events-none absolute inset-y-0 left-[24%] w-px ${
-                              boardTheme === 'dark' ? 'bg-rose-400/35' : 'bg-rose-400/50'
-                            }`}
-                          />
-                          <div
-                            className={`pointer-events-none absolute inset-x-0 bottom-[18%] h-px ${
-                              boardTheme === 'dark' ? 'bg-blue-400/35' : 'bg-blue-400/50'
-                            }`}
-                          />
-                          <span
-                            className={`pointer-events-none absolute left-3 top-2 text-[10px] font-semibold uppercase tracking-wider ${
-                              boardTheme === 'dark' ? 'text-zinc-500' : 'text-zinc-400'
-                            }`}
-                          >
-                            Cues
-                          </span>
-                          <span
-                            className={`pointer-events-none absolute bottom-[12%] left-3 text-[10px] font-semibold uppercase tracking-wider ${
-                              boardTheme === 'dark' ? 'text-zinc-500' : 'text-zinc-400'
-                            }`}
-                          >
-                            Summary
-                          </span>
-                        </>
-                      )}
-                    </div>
-                  )}
+                (() => {
+                  const overlayLayer = (
+                    <>
+                      <AnnotationCanvas
+                        docId={doc.id}
+                        docVersion={doc.version}
+                        page={panel.page}
+                        canEdit={canEdit}
+                        onCommitOp={onCommitOp}
+                        onMoveOp={onMoveOp}
+                        onLiveDraw={(kind, payload) =>
+                          onLiveDraw?.(doc.id, doc.version, panel.page, kind, payload)
+                        }
+                        onCursorMove={(x, y, isLaser) =>
+                          onCursorMove(doc.id, panel.page, x, y, isLaser)
+                        }
+                        onAskPin={(x, y) => onAskPin(doc.id, doc.version, panel.page, x, y)}
+                      />
+                      <CursorOverlay cursors={remoteCursors} docId={doc.id} page={panel.page} />
+                    </>
+                  );
 
-                  <div className="absolute inset-0">
-                    <AnnotationCanvas
-                      docId={doc.id}
-                      docVersion={doc.version}
-                      page={panel.page}
-                      canEdit={canEdit}
-                      onCommitOp={onCommitOp}
-                      onMoveOp={onMoveOp}
-                      onLiveDraw={(kind, payload) =>
-                        onLiveDraw?.(doc.id, doc.version, panel.page, kind, payload)
-                      }
-                      onCursorMove={(x, y, isLaser) =>
-                        onCursorMove(doc.id, panel.page, x, y, isLaser)
-                      }
-                      onAskPin={(x, y) => onAskPin(doc.id, doc.version, panel.page, x, y)}
-                    />
-                    <CursorOverlay cursors={remoteCursors} docId={doc.id} page={panel.page} />
-                  </div>
-                </div>
+                  if (doc.kind === 'image' && doc.r2_key) {
+                    return (
+                      <ImageSurface
+                        url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
+                        alt={doc.title}
+                        darkMode={isDark}
+                      >
+                        {overlayLayer}
+                      </ImageSurface>
+                    );
+                  }
+
+                  if (doc.kind === 'pdf' && doc.r2_key) {
+                    return (
+                      <div
+                        className={`flex min-h-full w-full items-start justify-center p-2 ${
+                          isDark ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
+                        }`}
+                      >
+                        <div className="relative mx-auto w-full">
+                          <PdfSurface
+                            url={`/api/rooms/${roomId}/media?key=${encodeURIComponent(doc.r2_key)}`}
+                            pageNumber={panel.page}
+                            darkMode={isDark}
+                            onPageCount={getPageCountHandler(doc.id)}
+                          />
+                          <div className="absolute inset-0">{overlayLayer}</div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div
+                      className={`flex min-h-full w-full items-start justify-center p-1.5 ${
+                        isDark ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
+                      }`}
+                    >
+                      {/* Canonical 16:10 Virtual Whiteboard Stage — identical aspect ratio across all screens */}
+                      <div
+                        className="relative mx-auto aspect-[16/10] w-full rounded-lg shadow-xs transition-colors duration-200"
+                        style={getWhiteboardSurfaceStyle(boardTheme, boardTemplate)}
+                      >
+                        {boardTemplate === 'cornell' && (
+                          <>
+                            <div
+                              className={`pointer-events-none absolute inset-y-0 left-[24%] w-px ${
+                                boardTheme === 'dark' ? 'bg-rose-400/35' : 'bg-rose-400/50'
+                              }`}
+                            />
+                            <div
+                              className={`pointer-events-none absolute inset-x-0 bottom-[18%] h-px ${
+                                boardTheme === 'dark' ? 'bg-blue-400/35' : 'bg-blue-400/50'
+                              }`}
+                            />
+                            <span
+                              className={`pointer-events-none absolute left-3 top-2 text-[10px] font-semibold uppercase tracking-wider ${
+                                boardTheme === 'dark' ? 'text-zinc-500' : 'text-zinc-400'
+                              }`}
+                            >
+                              Cues
+                            </span>
+                            <span
+                              className={`pointer-events-none absolute bottom-[12%] left-3 text-[10px] font-semibold uppercase tracking-wider ${
+                                boardTheme === 'dark' ? 'text-zinc-500' : 'text-zinc-400'
+                              }`}
+                            >
+                              Summary
+                            </span>
+                          </>
+                        )}
+                        <div className="absolute inset-0">{overlayLayer}</div>
+                      </div>
+                    </div>
+                  );
+                })()
               )}
             </PanelBodyScrollContainer>
           </div>

@@ -175,6 +175,8 @@ export default function AnnotationCanvas({
     const isDarkWb = boardTheme === 'dark' && docId.startsWith('wb-');
     const adaptColor = (c: string) =>
       isDarkWb && c.toUpperCase() === '#18181B' ? '#F4F4F5' : c;
+    // Canonical 900px virtual reference width so strokes, arrowheads & text scale identically across monitors/phones/zoom
+    const stageScale = Math.max(0.35, rect.width / 900);
 
     for (const op of resolvedOps) {
       opMap.set(op.opId, op);
@@ -190,7 +192,7 @@ export default function AnnotationCanvas({
             rect.width,
             rect.height,
             adaptColor(p.color),
-            p.size,
+            p.size * stageScale,
             op.kind === 'highlighter'
           );
         }
@@ -217,9 +219,10 @@ export default function AnnotationCanvas({
           const y1 = s.y1 * rect.height;
           const x2 = s.x2 * rect.width;
           const y2 = s.y2 * rect.height;
+          const scaledSize = s.size * stageScale;
           ctx.save();
           ctx.strokeStyle = adaptColor(s.color);
-          ctx.lineWidth = s.size;
+          ctx.lineWidth = scaledSize;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           if (s.shape === 'rect') {
@@ -229,7 +232,7 @@ export default function AnnotationCanvas({
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
             const angle = Math.atan2(y2 - y1, x2 - x1);
-            const head = 10 + s.size;
+            const head = (10 + s.size) * stageScale;
             ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
             ctx.moveTo(x2, y2);
             ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
@@ -254,8 +257,9 @@ export default function AnnotationCanvas({
         };
         const px = t.x * rect.width;
         const py = t.y * rect.height;
+        const scaledFont = Math.max(9, t.fontSize * stageScale);
         ctx.save();
-        ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
+        ctx.font = `600 ${scaledFont}px Inter, system-ui, sans-serif`;
         const measuredW = ctx.measureText(t.text).width;
         if (!isHiddenDuringDrag) {
           ctx.fillStyle = adaptColor(t.color);
@@ -263,7 +267,7 @@ export default function AnnotationCanvas({
         }
         ctx.restore();
         const normW = Math.max(0.06, measuredW / Math.max(1, rect.width));
-        const normH = Math.max(0.03, (t.fontSize * 1.25) / Math.max(1, rect.height));
+        const normH = Math.max(0.03, (scaledFont * 1.25) / Math.max(1, rect.height));
         tree.insert({
           minX: Math.max(0, t.x - 0.008),
           minY: Math.max(0, t.y - normH),
@@ -299,6 +303,13 @@ export default function AnnotationCanvas({
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, r.width, r.height);
 
+      const { color, strokeSize, tool, boardTheme: curBoardTheme } = useRoomStore.getState();
+      const liveDark = curBoardTheme === 'dark' && docId.startsWith('wb-');
+      const adaptLive = (c: string) =>
+        liveDark && c.toUpperCase() === '#18181B' ? '#F4F4F5' : c;
+      const liveScale = Math.max(0.35, r.width / 900);
+      const liveColor = adaptLive(color);
+
       // Render peers' live in-progress drawings smoothly (zero React re-renders!)
       const liveDraws = useRoomStore.getState().liveDraws;
       const nowMs = Date.now();
@@ -319,8 +330,8 @@ export default function AnnotationCanvas({
               p.points,
               r.width,
               r.height,
-              p.color ?? '#18181B',
-              p.size ?? 4,
+              adaptLive(p.color ?? '#18181B'),
+              (p.size ?? 4) * liveScale,
               draw.kind === 'highlighter'
             );
           }
@@ -339,8 +350,8 @@ export default function AnnotationCanvas({
             const x2 = s.x2 * r.width;
             const y2 = s.y2 * r.height;
             ctx.save();
-            ctx.strokeStyle = s.color ?? '#18181B';
-            ctx.lineWidth = s.size ?? 4;
+            ctx.strokeStyle = adaptLive(s.color ?? '#18181B');
+            ctx.lineWidth = (s.size ?? 4) * liveScale;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
             if (draw.kind === 'rect') {
@@ -350,7 +361,7 @@ export default function AnnotationCanvas({
               ctx.moveTo(x1, y1);
               ctx.lineTo(x2, y2);
               const angle = Math.atan2(y2 - y1, x2 - x1);
-              const head = 10 + (s.size ?? 4);
+              const head = (10 + (s.size ?? 4)) * liveScale;
               ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
               ctx.moveTo(x2, y2);
               ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
@@ -376,8 +387,8 @@ export default function AnnotationCanvas({
                 shifted,
                 r.width,
                 r.height,
-                p.color,
-                p.size,
+                adaptLive(p.color),
+                p.size * liveScale,
                 op.kind === 'highlighter'
               );
             } else if (op.kind === 'shape') {
@@ -394,8 +405,8 @@ export default function AnnotationCanvas({
               const y1 = (s.y1 + m.dy) * r.height;
               const x2 = (s.x2 + m.dx) * r.width;
               const y2 = (s.y2 + m.dy) * r.height;
-              ctx.strokeStyle = s.color;
-              ctx.lineWidth = s.size;
+              ctx.strokeStyle = adaptLive(s.color);
+              ctx.lineWidth = s.size * liveScale;
               ctx.lineCap = 'round';
               ctx.lineJoin = 'round';
               if (s.shape === 'rect') {
@@ -405,7 +416,7 @@ export default function AnnotationCanvas({
                 ctx.moveTo(x1, y1);
                 ctx.lineTo(x2, y2);
                 const angle = Math.atan2(y2 - y1, x2 - x1);
-                const head = 10 + s.size;
+                const head = (10 + s.size) * liveScale;
                 ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
                 ctx.moveTo(x2, y2);
                 ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
@@ -413,18 +424,14 @@ export default function AnnotationCanvas({
               }
             } else if (op.kind === 'text') {
               const t = op.payload as { x: number; y: number; text: string; color: string; fontSize: number };
-              ctx.fillStyle = t.color;
-              ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
+              ctx.fillStyle = adaptLive(t.color);
+              ctx.font = `600 ${Math.max(9, t.fontSize * liveScale)}px Inter, system-ui, sans-serif`;
               ctx.fillText(t.text, (t.x + m.dx) * r.width, (t.y + m.dy) * r.height);
             }
             ctx.restore();
           }
         }
       }
-
-      const { color, strokeSize, tool, boardTheme: curBoardTheme } = useRoomStore.getState();
-      const liveDark = curBoardTheme === 'dark' && docId.startsWith('wb-');
-      const liveColor = liveDark && color.toUpperCase() === '#18181B' ? '#F4F4F5' : color;
 
       if (draggingOpRef.current) {
         const drag = draggingOpRef.current;
@@ -444,8 +451,8 @@ export default function AnnotationCanvas({
             shifted,
             r.width,
             r.height,
-            p.color,
-            p.size,
+            adaptLive(p.color),
+            p.size * liveScale,
             op.kind === 'highlighter'
           );
         } else if (op.kind === 'shape') {
@@ -462,8 +469,8 @@ export default function AnnotationCanvas({
           const y1 = (s.y1 + dy) * r.height;
           const x2 = (s.x2 + dx) * r.width;
           const y2 = (s.y2 + dy) * r.height;
-          ctx.strokeStyle = s.color;
-          ctx.lineWidth = s.size;
+          ctx.strokeStyle = adaptLive(s.color);
+          ctx.lineWidth = s.size * liveScale;
           ctx.lineCap = 'round';
           ctx.lineJoin = 'round';
           if (s.shape === 'rect') {
@@ -473,7 +480,7 @@ export default function AnnotationCanvas({
             ctx.moveTo(x1, y1);
             ctx.lineTo(x2, y2);
             const angle = Math.atan2(y2 - y1, x2 - x1);
-            const head = 10 + s.size;
+            const head = (10 + s.size) * liveScale;
             ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
             ctx.moveTo(x2, y2);
             ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
@@ -481,8 +488,8 @@ export default function AnnotationCanvas({
           }
         } else if (op.kind === 'text') {
           const t = op.payload as { x: number; y: number; text: string; color: string; fontSize: number };
-          ctx.fillStyle = t.color;
-          ctx.font = `600 ${t.fontSize}px Inter, system-ui, sans-serif`;
+          ctx.fillStyle = adaptLive(t.color);
+          ctx.font = `600 ${Math.max(9, t.fontSize * liveScale)}px Inter, system-ui, sans-serif`;
           ctx.fillText(t.text, (t.x + dx) * r.width, (t.y + dy) * r.height);
         }
         ctx.restore();
@@ -511,7 +518,7 @@ export default function AnnotationCanvas({
           r.width,
           r.height,
           liveColor,
-          strokeSize,
+          strokeSize * liveScale,
           tool === 'highlighter'
         );
       } else if (isDrawingRef.current && shapeStartRef.current && shapeEndRef.current) {
@@ -521,7 +528,7 @@ export default function AnnotationCanvas({
         const y2 = shapeEndRef.current.y * r.height;
         ctx.save();
         ctx.strokeStyle = liveColor;
-        ctx.lineWidth = strokeSize;
+        ctx.lineWidth = strokeSize * liveScale;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         if (tool === 'rect') {
@@ -531,7 +538,7 @@ export default function AnnotationCanvas({
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
           const angle = Math.atan2(y2 - y1, x2 - x1);
-          const head = 10 + strokeSize;
+          const head = (10 + strokeSize) * liveScale;
           ctx.lineTo(x2 - head * Math.cos(angle - Math.PI / 6), y2 - head * Math.sin(angle - Math.PI / 6));
           ctx.moveTo(x2, y2);
           ctx.lineTo(x2 - head * Math.cos(angle + Math.PI / 6), y2 - head * Math.sin(angle + Math.PI / 6));
