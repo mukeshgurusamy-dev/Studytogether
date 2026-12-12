@@ -5,6 +5,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Play,
   Radio,
   ScanText,
@@ -218,6 +219,7 @@ export default function PanelGrid({
   const boardTemplate = useRoomStore((s) => s.boardTemplate);
   const [pdfPageCounts, setPdfPageCounts] = useState<Record<string, number>>({});
   const [localZooms, setLocalZooms] = useState<Record<string, number>>({});
+  const [openMenuPanelId, setOpenMenuPanelId] = useState<string | null>(null);
   const [ocrProgressMap, setOcrProgressMap] = useState<Record<string, number>>({});
   const [ocrResults, setOcrResults] = useState<Record<string, string>>({});
 
@@ -338,51 +340,52 @@ export default function PanelGrid({
                 : 'border-[#E2DFD7] bg-white text-[#18181B]'
             }`}
           >
-            {/* Panel Header */}
+            {/* Clean Single-Row Panel Header (Never wraps or crushes in 1-4 grid layouts) */}
             <div
-              className={`flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs ${
+              className={`relative flex h-10 shrink-0 items-center justify-between gap-2 border-b px-2.5 text-xs ${
                 isCreator && isPrimaryLiveGrid
                   ? isDark
-                    ? 'border-emerald-500/40 bg-emerald-950/45'
-                    : 'border-emerald-200 bg-emerald-50/75'
+                    ? 'border-emerald-500/40 bg-emerald-950/40'
+                    : 'border-emerald-200 bg-emerald-50/70'
                   : isDark
                   ? 'border-zinc-800 bg-[#1B1B20]'
                   : 'border-[#E2DFD7] bg-[#F8F7F4]'
               }`}
             >
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 {isCreator ? (
                   isPrimaryLiveGrid ? (
                     <span
-                      title="1st Grid is the Shared Live Board — every student & editor sees what is placed here"
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white shadow-xs"
+                      title="1st Grid is the Shared Live Board — students & editors see what is placed here"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white"
                     >
                       <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-200" />
-                      1st Grid · Live Board
+                      Live
                     </span>
                   ) : (
                     <span
-                      title="Reference grid — only visible on your creator workspace"
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      title="Private creator reference grid (not broadcast to students)"
+                      className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                         isDark
                           ? 'border-zinc-700 bg-zinc-800 text-zinc-300'
                           : 'border-[#E2DFD7] bg-white text-[#52525B]'
                       }`}
                     >
-                      Grid {idx + 1} · Only You
+                      Grid {idx + 1}
                     </span>
                   )
                 ) : followPresenter ? (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
                     <Radio className="h-2.5 w-2.5" />
-                    Shared Live Board
+                    Live
                   </span>
                 ) : null}
+
                 {isCreator ? (
                   <select
                     value={doc.id}
                     onChange={(e) => onChangePanelDoc(panel.panelId, e.target.value, 1)}
-                    className={`max-w-[180px] truncate rounded border px-2 py-0.5 text-xs font-medium ${
+                    className={`min-w-0 max-w-[180px] truncate rounded-md border px-2 py-0.5 text-xs font-medium ${
                       isDark
                         ? 'border-zinc-700 bg-zinc-900 text-zinc-100 [color-scheme:dark]'
                         : 'border-[#E2DFD7] bg-white text-[#18181B] [color-scheme:light]'
@@ -401,44 +404,26 @@ export default function PanelGrid({
                     ))}
                   </select>
                 ) : (
-                  <span className="font-medium truncate">{doc.title}</span>
-                )}
-
-                {doc.kind === 'image' && doc.r2_key && (
-                  <button
-                    onClick={() => void runPanelOcr(doc.id, doc.r2_key!)}
-                    disabled={ocrProgressMap[doc.id] !== undefined}
-                    title="Extract copyable text from this image offline (OCR)"
-                    className={`inline-flex cursor-pointer items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium disabled:opacity-50 ${
-                      isDark
-                        ? 'border-zinc-700 bg-zinc-900 text-blue-400 hover:bg-zinc-800'
-                        : 'border-[#E2DFD7] bg-white text-[#2563EB] hover:bg-[#EFF6FF]'
-                    }`}
-                  >
-                    <ScanText className="h-3 w-3" />
-                    {ocrProgressMap[doc.id] !== undefined
-                      ? `OCR ${ocrProgressMap[doc.id]}%`
-                      : 'Scan Text'}
-                  </button>
+                  <span className="truncate font-medium">{doc.title}</span>
                 )}
 
                 {doc.kind === 'pdf' && (() => {
                   const totalPages = pdfPageCounts[doc.id] ?? Math.max(1, doc.page_count || 1);
                   return (
-                    <div className={`flex items-center gap-1 ${isDark ? 'text-zinc-300' : 'text-[#52525B]'}`}>
+                    <div className={`flex shrink-0 items-center gap-0.5 ${isDark ? 'text-zinc-300' : 'text-[#52525B]'}`}>
                       <button
                         disabled={panel.page <= 1}
                         onClick={() =>
                           onChangePanelDoc(panel.panelId, doc.id, Math.max(1, panel.page - 1))
                         }
-                        className={`rounded p-0.5 disabled:opacity-40 ${
+                        className={`cursor-pointer rounded p-0.5 disabled:opacity-40 ${
                           isDark ? 'hover:bg-zinc-800' : 'hover:bg-[#E2DFD7]'
                         }`}
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
-                      <span>
-                        p.{panel.page}/{totalPages}
+                      <span className="font-mono text-[11px]">
+                        {panel.page}/{totalPages}
                       </span>
                       <button
                         disabled={panel.page >= totalPages}
@@ -449,7 +434,7 @@ export default function PanelGrid({
                             Math.min(totalPages, panel.page + 1)
                           )
                         }
-                        className={`rounded p-0.5 disabled:opacity-40 ${
+                        className={`cursor-pointer rounded p-0.5 disabled:opacity-40 ${
                           isDark ? 'hover:bg-zinc-800' : 'hover:bg-[#E2DFD7]'
                         }`}
                       >
@@ -460,59 +445,8 @@ export default function PanelGrid({
                 })()}
               </div>
 
-              <div className="flex flex-wrap items-center gap-1">
-                {/* Per-File Editing Mode: "At a Time" vs "One After Another" */}
-                {isCreator && onSetDocCollabMode ? (
-                  <div
-                    title="Choose editing mode for this specific file/board"
-                    className={`inline-flex items-center rounded-md border p-0.5 text-[10px] font-semibold ${
-                      isDark ? 'border-zinc-700 bg-zinc-900' : 'border-[#E2DFD7] bg-white'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onSetDocCollabMode(doc.id, 'concurrent')}
-                      title="At a Time — Everyone works simultaneously; scroll sync is turned off"
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition ${
-                        isConcurrentMode
-                          ? 'bg-[#2563EB] text-white'
-                          : isDark
-                          ? 'text-zinc-300 hover:bg-zinc-800'
-                          : 'text-[#52525B] hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <Users className="h-2.5 w-2.5" />
-                      At a Time
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onSetDocCollabMode(doc.id, 'turn_taking')}
-                      title="One After Another — Turn-locked editing with live scroll sync"
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition ${
-                        !isConcurrentMode
-                          ? 'bg-[#2563EB] text-white'
-                          : isDark
-                          ? 'text-zinc-300 hover:bg-zinc-800'
-                          : 'text-[#52525B] hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      One After Another
-                    </button>
-                  </div>
-                ) : (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
-                      isDark
-                        ? 'border-zinc-700 bg-zinc-900 text-zinc-300'
-                        : 'border-[#E2DFD7] bg-white text-[#52525B]'
-                    }`}
-                  >
-                    <Users className="h-2.5 w-2.5 text-[#2563EB]" />
-                    {isConcurrentMode ? 'At a Time' : 'One After Another'}
-                  </span>
-                )}
-
-                {/* Turn-Taking Floor Control Pill (only in "One After Another" mode) */}
+              <div className="flex shrink-0 items-center gap-1">
+                {/* Turn-Taking Action Pill (only shown in "One After Another" mode) */}
                 {!isConcurrentMode && (
                   <>
                     {isHoldingTurn ? (
@@ -520,27 +454,27 @@ export default function PanelGrid({
                         type="button"
                         onClick={() => onDocTurnAction?.(doc.id, 'stop')}
                         title="Finish your turn so the next person can edit"
-                        className="inline-flex cursor-pointer items-center gap-1 rounded bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-amber-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-amber-700"
                       >
                         <Square className="h-2.5 w-2.5 fill-current" />
                         Stop Turn
                       </button>
                     ) : collab.holderId ? (
                       <span
-                        className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold ${
+                        className={`inline-flex max-w-[120px] items-center gap-1 truncate rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
                           isDark
                             ? 'border-amber-500/40 bg-amber-950/40 text-amber-300'
                             : 'border-amber-300 bg-amber-50 text-amber-800'
                         }`}
                       >
-                        <Lock className="h-2.5 w-2.5" />
-                        {collab.holderName || 'Member'} working
+                        <Lock className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{collab.holderName || 'Member'}</span>
                         {isCreator && onDocTurnAction && (
                           <button
                             type="button"
                             onClick={() => onDocTurnAction(doc.id, 'force_release')}
                             title="Release floor lock"
-                            className="ml-0.5 cursor-pointer rounded hover:text-red-500"
+                            className="ml-0.5 shrink-0 cursor-pointer rounded hover:text-red-500"
                           >
                             <X className="h-2.5 w-2.5" />
                           </button>
@@ -550,8 +484,8 @@ export default function PanelGrid({
                       <button
                         type="button"
                         onClick={() => onDocTurnAction(doc.id, 'start')}
-                        title="Take the floor to work on this file (or simply start drawing/typing)"
-                        className="inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-600/40 bg-emerald-600/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white dark:text-emerald-300"
+                        title="Take the floor to work on this file"
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-emerald-600/40 bg-emerald-600/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 hover:bg-emerald-600 hover:text-white dark:text-emerald-300"
                       >
                         <Play className="h-2.5 w-2.5" />
                         Take Turn
@@ -560,65 +494,193 @@ export default function PanelGrid({
                   </>
                 )}
 
-                {isCreator && !isPrimaryLiveGrid && (
+                {/* Panel Options Popover (Mode, Zoom, OCR, Push to Live — keeps header clean!) */}
+                <div className="relative">
                   <button
                     type="button"
-                    onClick={() => onChangePanelDoc('p1', doc.id, panel.page)}
-                    title="Send this file to 1st Grid (Shared Live Board)"
-                    className="cursor-pointer rounded border border-emerald-600/40 bg-emerald-600/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 hover:bg-emerald-600 hover:text-white"
-                  >
-                    Push to Live
-                  </button>
-                )}
-                {(!followPresenter || isCreator) ? (
-                  <div
-                    className={`inline-flex items-center rounded border px-1 py-0.5 text-[11px] ${
-                      isDark ? 'border-zinc-700 bg-zinc-900 text-zinc-200' : 'border-[#E2DFD7] bg-white text-[#52525B]'
+                    onClick={() =>
+                      setOpenMenuPanelId((prev) => (prev === panel.panelId ? null : panel.panelId))
+                    }
+                    title="Panel options: Editing mode, Zoom & File tools"
+                    className={`inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium transition ${
+                      openMenuPanelId === panel.panelId
+                        ? 'bg-[#2563EB] text-white'
+                        : isDark
+                        ? 'text-zinc-300 hover:bg-zinc-800'
+                        : 'text-[#52525B] hover:bg-[#E2DFD7]'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => updatePanelZoom(effectiveZoom - 0.25)}
-                      disabled={effectiveZoom <= 0.5}
-                      title="Zoom out"
-                      className="cursor-pointer rounded p-0.5 hover:text-[#2563EB] disabled:opacity-35"
-                    >
-                      <ZoomOut className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updatePanelZoom(1)}
-                      title="Reset zoom to 100%"
-                      className="cursor-pointer px-1 font-mono text-[10px] font-semibold"
-                    >
-                      {Math.round(effectiveZoom * 100)}%
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updatePanelZoom(effectiveZoom + 0.25)}
-                      disabled={effectiveZoom >= 3}
-                      title="Zoom in"
-                      className="cursor-pointer rounded p-0.5 hover:text-[#2563EB] disabled:opacity-35"
-                    >
-                      <ZoomIn className="h-3 w-3" />
-                    </button>
-                  </div>
-                ) : (
-                  Math.abs(effectiveZoom - 1) > 0.01 && (
-                    <span
-                      className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                        isDark ? 'bg-zinc-800 text-blue-300' : 'bg-[#EFF6FF] text-[#2563EB]'
+                    <MoreHorizontal className="h-3.5 w-3.5" />
+                  </button>
+
+                  {openMenuPanelId === panel.panelId && (
+                    <div
+                      className={`absolute right-0 top-8 z-30 w-60 space-y-2.5 rounded-xl border p-3 text-xs shadow-xl ${
+                        isDark
+                          ? 'border-zinc-700 bg-[#1B1B20] text-zinc-100'
+                          : 'border-[#E2DFD7] bg-white text-[#18181B]'
                       }`}
                     >
-                      {Math.round(effectiveZoom * 100)}%
-                    </span>
-                  )
-                )}
+                      {/* Per-File Collaboration Mode */}
+                      <div>
+                        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                          Editing Mode (This File)
+                        </p>
+                        {isCreator && onSetDocCollabMode ? (
+                          <div className="space-y-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSetDocCollabMode(doc.id, 'concurrent');
+                                setOpenMenuPanelId(null);
+                              }}
+                              className={`flex w-full cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition ${
+                                isConcurrentMode
+                                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] dark:bg-blue-950/50 dark:text-blue-300'
+                                  : isDark
+                                  ? 'border-zinc-800 hover:bg-zinc-800'
+                                  : 'border-[#E2DFD7] hover:bg-[#F8F7F4]'
+                              }`}
+                            >
+                              <span className="inline-flex items-center gap-1.5 font-semibold">
+                                <Users className="h-3 w-3" />
+                                At a Time
+                              </span>
+                              <span className="text-[10px] opacity-70">
+                                Everyone edits together · scroll sync off
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSetDocCollabMode(doc.id, 'turn_taking');
+                                setOpenMenuPanelId(null);
+                              }}
+                              className={`flex w-full cursor-pointer flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition ${
+                                !isConcurrentMode
+                                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#1D4ED8] dark:bg-blue-950/50 dark:text-blue-300'
+                                  : isDark
+                                  ? 'border-zinc-800 hover:bg-zinc-800'
+                                  : 'border-[#E2DFD7] hover:bg-[#F8F7F4]'
+                              }`}
+                            >
+                              <span className="font-semibold">One After Another</span>
+                              <span className="text-[10px] opacity-70">
+                                Turn-locked · live scroll sync on
+                              </span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div
+                            className={`rounded-lg border px-2.5 py-1.5 text-[11px] ${
+                              isDark ? 'border-zinc-800 bg-zinc-900' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+                            }`}
+                          >
+                            <span className="font-semibold">
+                              {isConcurrentMode ? 'At a Time' : 'One After Another'}
+                            </span>
+                            <p className="text-[10px] opacity-70">
+                              {isConcurrentMode
+                                ? 'Simultaneous editing · scroll sync off'
+                                : 'Turn-based editing · live scroll sync on'}
+                            </p>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Zoom Controls */}
+                      {(!followPresenter || isCreator || isConcurrentMode) && (
+                        <div>
+                          <div className="mb-1 flex items-center justify-between">
+                            <span className="text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                              Zoom
+                            </span>
+                            <span className="font-mono text-[11px] font-semibold">
+                              {Math.round(effectiveZoom * 100)}%
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => updatePanelZoom(effectiveZoom - 0.25)}
+                              disabled={effectiveZoom <= 0.5}
+                              className={`flex h-7 flex-1 cursor-pointer items-center justify-center rounded-lg border disabled:opacity-35 ${
+                                isDark
+                                  ? 'border-zinc-700 bg-zinc-900 hover:bg-zinc-800'
+                                  : 'border-[#E2DFD7] bg-[#F8F7F4] hover:bg-[#F1EFEA]'
+                              }`}
+                            >
+                              <ZoomOut className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updatePanelZoom(1)}
+                              className={`h-7 flex-1 cursor-pointer rounded-lg border text-[11px] font-semibold ${
+                                isDark
+                                  ? 'border-zinc-700 bg-zinc-900 hover:bg-zinc-800'
+                                  : 'border-[#E2DFD7] bg-[#F8F7F4] hover:bg-[#F1EFEA]'
+                              }`}
+                            >
+                              Reset
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updatePanelZoom(effectiveZoom + 0.25)}
+                              disabled={effectiveZoom >= 3}
+                              className={`flex h-7 flex-1 cursor-pointer items-center justify-center rounded-lg border disabled:opacity-35 ${
+                                isDark
+                                  ? 'border-zinc-700 bg-zinc-900 hover:bg-zinc-800'
+                                  : 'border-[#E2DFD7] bg-[#F8F7F4] hover:bg-[#F1EFEA]'
+                              }`}
+                            >
+                              <ZoomIn className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Contextual File Actions */}
+                      {(doc.kind === 'image' && doc.r2_key) || (isCreator && !isPrimaryLiveGrid) ? (
+                        <div className="space-y-1 border-t pt-2 border-zinc-200 dark:border-zinc-800">
+                          {doc.kind === 'image' && doc.r2_key && (
+                            <button
+                              onClick={() => {
+                                setOpenMenuPanelId(null);
+                                void runPanelOcr(doc.id, doc.r2_key!);
+                              }}
+                              disabled={ocrProgressMap[doc.id] !== undefined}
+                              className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 font-medium text-[#2563EB] disabled:opacity-50 ${
+                                isDark ? 'hover:bg-zinc-800' : 'hover:bg-[#EFF6FF]'
+                              }`}
+                            >
+                              <ScanText className="h-3.5 w-3.5" />
+                              {ocrProgressMap[doc.id] !== undefined
+                                ? `Scanning OCR ${ocrProgressMap[doc.id]}%`
+                                : 'Scan Text (OCR)'}
+                            </button>
+                          )}
+                          {isCreator && !isPrimaryLiveGrid && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onChangePanelDoc('p1', doc.id, panel.page);
+                                setOpenMenuPanelId(null);
+                              }}
+                              className="flex w-full cursor-pointer items-center justify-center rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-700"
+                            >
+                              Push to 1st Grid (Live)
+                            </button>
+                          )}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+                </div>
 
                 <button
                   onClick={() => onToggleFocus(isFocused ? null : panel.panelId)}
-                  title={isFocused ? 'Restore grid' : 'Focus panel'}
-                  className={`rounded p-1 ${
+                  title={isFocused ? 'Restore grid' : 'Maximize panel'}
+                  className={`cursor-pointer rounded-md p-1 ${
                     isDark ? 'text-zinc-300 hover:bg-zinc-800' : 'text-[#52525B] hover:bg-[#E2DFD7]'
                   }`}
                 >

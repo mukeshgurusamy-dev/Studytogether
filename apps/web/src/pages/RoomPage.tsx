@@ -7,6 +7,7 @@ import {
   Bookmark,
   BrainCircuit,
   CheckCircle2,
+  ChevronDown,
   Download,
   Eraser,
   Eye,
@@ -32,6 +33,7 @@ import {
   Plus,
   Radio,
   Redo2,
+  Send,
   Sparkles,
   Square,
   StickyNote,
@@ -165,6 +167,9 @@ export default function RoomPage() {
   const [showHostMenu, setShowHostMenu] = useState(false);
   const [showTimerMenu, setShowTimerMenu] = useState(false);
   const [showInviteMenu, setShowInviteMenu] = useState(false);
+  const [showStyleMenu, setShowStyleMenu] = useState(false);
+  const [showDraftPushModal, setShowDraftPushModal] = useState(false);
+  const [switchToLiveAfterModal, setSwitchToLiveAfterModal] = useState(false);
   const [roomTitle, setRoomTitle] = useState('');
   const [roomPasscode, setRoomPasscode] = useState('');
   const [focusNoise, setFocusNoise] = useState<FocusNoiseKind>('off');
@@ -705,9 +710,42 @@ export default function RoomPage() {
     };
   }, []);
 
-  // Whiteboard Pro keyboard shortcuts (V/P/H/A/R/T/E/L and Ctrl+Z undo)
+  // Whiteboard Pro keyboard shortcuts (Ctrl+S Private Draft Push, V/P/H/A/R/T/E/L, Ctrl+Z/Y)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const s = useRoomStore.getState();
+
+      // Ctrl+S / Cmd+S: Open Push Live / Don't Push dialog for Private Draft (works even inside code editor!)
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (!s.me?.can_edit) return;
+        const hasStaged =
+          s.stagedOps.length > 0 || Object.keys(s.stagedDocEdits).length > 0;
+        if (hasStaged) {
+          setSwitchToLiveAfterModal(false);
+          setShowDraftPushModal(true);
+        } else if (s.draftMode) {
+          s.setBannerNotice('No private draft changes yet. Draw or edit first, then press Ctrl+S to Push Live.');
+          window.setTimeout(() => {
+            if (useRoomStore.getState().bannerNotice?.startsWith('No private draft changes')) {
+              useRoomStore.getState().setBannerNotice(null);
+            }
+          }, 2800);
+        }
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        setShowDraftPushModal(false);
+        setSwitchToLiveAfterModal(false);
+        setShowStyleMenu(false);
+        setShowHostMenu(false);
+        setShowAddMenu(false);
+        setShowTimerMenu(false);
+        setShowInviteMenu(false);
+        return;
+      }
+
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -718,7 +756,6 @@ export default function RoomPage() {
       ) {
         return;
       }
-      const s = useRoomStore.getState();
       if (!s.me?.can_edit) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -1335,48 +1372,102 @@ export default function RoomPage() {
     return true;
   });
 
+  const isDarkUi = store.boardTheme === 'dark';
+  const stagedCount = store.stagedOps.length + Object.keys(store.stagedDocEdits).length;
+  const stagedDocIds = Array.from(
+    new Set([
+      ...store.stagedOps.map((o) => o.docId),
+      ...Object.keys(store.stagedDocEdits),
+    ])
+  );
+  const blockingDraftCollab = stagedDocIds
+    .map((id) => store.docCollab[id])
+    .find(
+      (c) =>
+        c &&
+        c.mode !== 'concurrent' &&
+        c.holderId &&
+        c.holderId !== store.me?.id
+    );
+
+  const publishStagedDrafts = () => {
+    const { ops, docEdits } = store.consumeStagedDraftsForPublish();
+    for (const op of ops) {
+      sendWs({
+        type: 'OP_COMMIT',
+        opId: op.opId,
+        docId: op.docId,
+        docVersion: op.docVersion,
+        page: op.page,
+        kind: op.kind,
+        payload: op.payload,
+      });
+    }
+    for (const [docId, edit] of Object.entries(docEdits)) {
+      const { updatedAt: _u, ...syncPayload } = edit;
+      sendWs({
+        type: 'DOC_CONTENT_SYNC',
+        docId,
+        ...syncPayload,
+        isTable: Boolean(syncPayload.isTable),
+      });
+    }
+  };
+
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-[#F8F7F4] text-[#18181B]">
-      {/* Responsive 2-Tier Studio Header (320px Small Mobile -> 4K/TV) */}
-      <header className="shrink-0 border-b border-[#E2DFD7] bg-white">
-        {/* Row 1: Brand, Live Status & Controls */}
-        <div className="flex min-h-12 items-center justify-between gap-2 px-2.5 sm:px-4 3xl:px-6">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#18181B] text-[11px] font-bold text-[#F8F7F4] md:hidden">
+    <div
+      className={`flex h-[100dvh] flex-col overflow-hidden transition-colors ${
+        isDarkUi ? 'bg-[#0F0F12] text-zinc-100' : 'bg-[#F8F7F4] text-[#18181B]'
+      }`}
+    >
+      {/* Clean, Uncluttered 2-Row Studio Header */}
+      <header
+        className={`shrink-0 border-b transition-colors ${
+          isDarkUi ? 'border-zinc-800 bg-[#141417]' : 'border-[#E2DFD7] bg-white'
+        }`}
+      >
+        {/* Row 1: Brand + Live Status (Left) & 5 Essential Controls (Right) */}
+        <div className="flex h-12 items-center justify-between gap-2 px-3 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[11px] font-bold md:hidden ${
+                isDarkUi ? 'bg-zinc-100 text-[#18181B]' : 'bg-[#18181B] text-[#F8F7F4]'
+              }`}
+            >
               ST
             </span>
-            <span className="font-display hidden text-sm font-bold tracking-tight md:inline 4xl:text-base">
+            <span className="font-display hidden text-sm font-bold tracking-tight md:inline">
               StudyTogether
             </span>
             <span
-              className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              title={store.connectionState === 'saved' ? 'Connected & synced' : 'Reconnecting...'}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
                 store.connectionState === 'saved'
-                  ? 'bg-[#F0FDF4] text-[#15803D]'
+                  ? isDarkUi
+                    ? 'bg-emerald-950/60 text-emerald-300'
+                    : 'bg-[#F0FDF4] text-[#15803D]'
+                  : isDarkUi
+                  ? 'bg-amber-950/60 text-amber-300'
                   : 'bg-[#FFFBEB] text-[#B45309]'
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  store.connectionState === 'saved' ? 'bg-[#15803D]' : 'bg-[#B45309]'
+                  store.connectionState === 'saved' ? 'bg-emerald-500' : 'bg-amber-500'
                 }`}
               />
               <span className="hidden sm:inline">
-                {store.connectionState === 'saved' ? 'Saved' : 'Reconnecting'}
+                {store.connectionState === 'saved' ? 'Live' : 'Reconnecting'}
               </span>
             </span>
 
             {waitingParticipants.length > 0 && isCreator && (
               <button
                 onClick={() => setDrawerTab('participants')}
-                className="shrink-0 rounded-full bg-[#EFF6FF] px-2 py-0.5 text-[11px] font-semibold text-[#2563EB]"
+                className="shrink-0 cursor-pointer rounded-full bg-[#2563EB] px-2.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8]"
               >
                 {waitingParticipants.length} waiting
               </button>
-            )}
-            {isCreator && confusionHeatmap[`${activeDoc.id}:${store.activePage}`] >= 2 && (
-              <span className="hidden shrink-0 rounded-full bg-[#FEF2F2] px-2 py-0.5 text-[11px] font-medium text-[#B91C1C] lg:inline">
-                p.{store.activePage} · {confusionHeatmap[`${activeDoc.id}:${store.activePage}`]} bookmarks
-              </span>
             )}
             {slowDownCount > 0 && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#FFFBEB] px-2 py-0.5 text-[11px] font-medium text-[#B45309]">
@@ -1390,276 +1481,38 @@ export default function RoomPage() {
             )}
           </div>
 
-          {/* Right Controls: Compact Popover on <1024px, Full Studio Bar on >=1024px */}
-          <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {/* Desktop Host Controls (>=1024px) */}
+          {/* Right Controls: Clean, spacious, zero crowding */}
+          <div className="relative flex shrink-0 items-center gap-1.5">
+            {/* Compact Grid Selector (Creator Desktop) */}
             {isCreator && (
-              <div className="hidden xl:flex items-center gap-1.5">
-                <div className="flex items-center gap-0.5 rounded-md border border-[#E2DFD7] bg-[#F8F7F4] px-1.5 py-0.5 text-xs">
-                  <LayoutGrid className="mr-1 h-3.5 w-3.5 text-[#52525B]" />
-                  {[1, 2, 3, 4].map((n) => (
-                    <button
-                      key={n}
-                      onClick={() => handleSetPanelCount(n)}
-                      className={`rounded px-1.5 py-0.5 font-medium ${
-                        store.panelCount === n ? 'bg-[#18181B] text-white' : 'text-[#52525B]'
-                      }`}
-                    >
-                      {n}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  onClick={togglePresenterCaptions}
-                  title="Stream free browser live captions to all students"
-                  className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                    captionsEnabled
-                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
-                      : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
-                  }`}
-                >
-                  {captionsEnabled ? 'CC ON' : 'CC'}
-                </button>
-                <button
-                  onClick={toggleRecording}
-                  className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                    isRecording
-                      ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
-                      : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
-                  }`}
-                >
-                  <span
-                    className={`mr-1.5 inline-block h-2 w-2 rounded-full ${
-                      isRecording ? 'bg-[#B91C1C]' : 'bg-zinc-400'
-                    }`}
-                  />
-                  {isRecording ? 'Recording' : 'Record'}
-                </button>
-                {supportsScreenShare && (
+              <div
+                title="Number of workspace panels (Grid 1 is always the Shared Live Board)"
+                className={`hidden lg:inline-flex h-8 items-center gap-0.5 rounded-lg border px-1 text-xs ${
+                  isDarkUi ? 'border-zinc-800 bg-zinc-900' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+                }`}
+              >
+                <LayoutGrid className={`mx-1 h-3.5 w-3.5 ${isDarkUi ? 'text-zinc-400' : 'text-[#52525B]'}`} />
+                {[1, 2, 3, 4].map((n) => (
                   <button
-                    onClick={isScreenShareActive ? stopScreenShare : startScreenShare}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
-                      isScreenShareActive
-                        ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#B91C1C]'
-                        : 'border-[#E2DFD7] bg-white hover:bg-[#F1EFEA]'
+                    key={n}
+                    onClick={() => handleSetPanelCount(n)}
+                    className={`h-6 w-6 cursor-pointer rounded-md text-xs font-semibold transition ${
+                      store.panelCount === n
+                        ? isDarkUi
+                          ? 'bg-zinc-100 text-[#18181B]'
+                          : 'bg-[#18181B] text-white'
+                        : isDarkUi
+                        ? 'text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100'
+                        : 'text-[#52525B] hover:bg-[#E2DFD7]/60'
                     }`}
                   >
-                    <Monitor className="mr-1 inline h-3.5 w-3.5" />
-                    {isScreenShareActive ? 'Sharing' : 'Share'}
+                    {n}
                   </button>
-                )}
+                ))}
               </div>
             )}
 
-            {/* Mobile/Tablet Host Tools Dropdown (<1024px) */}
-            {isCreator && (
-              <div className="relative xl:hidden">
-                <button
-                  onClick={() => {
-                    setShowHostMenu((v) => !v);
-                    setShowAddMenu(false);
-                  }}
-                  className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] bg-white px-2.5 text-xs font-medium hover:bg-[#F1EFEA]"
-                >
-                  <MoreHorizontal className="h-4 w-4" />
-                  <span className="hidden sm:inline">Host</span>
-                </button>
-                {showHostMenu && (
-                  <div
-                    className={`absolute right-0 top-10 z-40 w-52 space-y-1.5 rounded-xl border p-2.5 text-xs shadow-lg ${
-                      store.boardTheme === 'dark'
-                        ? 'border-zinc-700 bg-zinc-900 text-zinc-100'
-                        : 'border-[#E2DFD7] bg-white text-[#18181B]'
-                    }`}
-                  >
-                    <div
-                      className={`hidden md:flex items-center justify-between border-b pb-1 ${
-                        store.boardTheme === 'dark' ? 'border-zinc-800' : 'border-[#E2DFD7]'
-                      }`}
-                    >
-                      <span className={store.boardTheme === 'dark' ? 'text-zinc-400' : 'text-[#52525B]'}>
-                        Grid panels
-                      </span>
-                      <div className="flex gap-1">
-                        {[1, 2, 3, 4].map((n) => (
-                          <button
-                            key={n}
-                            onClick={() => {
-                              handleSetPanelCount(n);
-                              setShowHostMenu(false);
-                            }}
-                            className={`rounded px-2 py-0.5 font-medium ${
-                              store.panelCount === n
-                                ? 'bg-[#2563EB] text-white'
-                                : store.boardTheme === 'dark'
-                                ? 'bg-zinc-800 text-zinc-200'
-                                : 'bg-[#F1EFEA]'
-                            }`}
-                          >
-                            {n}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <button
-                      onClick={() => {
-                        togglePresenterCaptions();
-                        setShowHostMenu(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 ${
-                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <span>Live Captions (CC)</span>
-                      <span className="font-semibold text-[#2563EB]">{captionsEnabled ? 'ON' : 'OFF'}</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        toggleRecording();
-                        setShowHostMenu(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 ${
-                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <span>Record Session</span>
-                      <span className="font-semibold text-[#B91C1C]">{isRecording ? 'STOP' : 'START'}</span>
-                    </button>
-                    {supportsScreenShare && (
-                      <button
-                        onClick={() => {
-                          if (isScreenShareActive) stopScreenShare();
-                          else void startScreenShare();
-                          setShowHostMenu(false);
-                        }}
-                        className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 ${
-                          store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                        }`}
-                      >
-                        <span>Share Screen</span>
-                        <span>{isScreenShareActive ? 'Stop' : 'Start'}</span>
-                      </button>
-                    )}
-                    <button
-                      onClick={() => sendWs({ type: 'END_ROOM' })}
-                      className="w-full rounded-md bg-[#FEF2F2] px-2.5 py-1.5 text-left font-semibold text-[#B91C1C]"
-                    >
-                      End classroom for all
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {!isCreator && (
-              <button
-                onClick={() => setLowDataMode((v) => !v)}
-                title="Pause heavy screen video to save ~87% cellular data"
-                className={`h-8 rounded-md border px-2 text-xs font-medium ${
-                  lowDataMode
-                    ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
-                    : 'border-[#E2DFD7] bg-white text-[#52525B]'
-                }`}
-              >
-                {lowDataMode ? 'Low-Data ON' : 'Low-Data'}
-              </button>
-            )}
-
-            <div className="relative">
-              <button
-                onClick={() => {
-                  setShowTimerMenu((v) => !v);
-                  setShowHostMenu(false);
-                  setShowAddMenu(false);
-                  setShowInviteMenu(false);
-                }}
-                title="Shared Pomodoro timer, focus noise & personal goals"
-                className={`inline-flex h-8 items-center gap-1 rounded-md border px-2 text-xs font-medium ${
-                  timerState.running
-                    ? 'border-[#2563EB]/40 bg-[#EFF6FF] text-[#2563EB]'
-                    : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
-                }`}
-              >
-                <Timer className="h-3.5 w-3.5" />
-                <span className="font-mono-code text-[11px]">{formatTimerClock(displayRemainingSec)}</span>
-              </button>
-              {showTimerMenu && (
-                <FocusPomodoroBar
-                  roomId={roomId}
-                  canControl={isCreator || canEdit}
-                  timer={timerState}
-                  displayRemainingSec={displayRemainingSec}
-                  noise={focusNoise}
-                  onChangeNoise={setFocusNoise}
-                  onUpdateTimer={(next) => {
-                    timerDoneChimeRef.current = false;
-                    setTimerState({ ...next, updatedAt: Date.now() });
-                    sendWs({ type: 'TIMER_UPDATE', ...next });
-                  }}
-                  onClose={() => setShowTimerMenu(false)}
-                />
-              )}
-            </div>
-
-            {!voiceJoined ? (
-              <button
-                onClick={() => void joinQuietVoice()}
-                title="Optional Quiet Library Voice (audio-only, muted by default)"
-                className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] bg-white px-2 text-xs font-medium text-[#18181B] hover:bg-[#F1EFEA]"
-              >
-                <Headphones className="h-3.5 w-3.5 text-[#2563EB]" />
-                <span className="hidden lg:inline">Voice</span>
-              </button>
-            ) : (
-              <div className="inline-flex h-8 items-center overflow-hidden rounded-md border border-[#2563EB]/40 bg-[#EFF6FF] text-xs font-semibold">
-                <button
-                  onClick={toggleVoiceMute}
-                  title={micMuted ? 'Click to unmute mic' : 'Click to mute mic'}
-                  className={`inline-flex h-full items-center gap-1 px-2 ${
-                    micMuted ? 'text-[#52525B] hover:bg-blue-100' : 'bg-[#2563EB] text-white'
-                  }`}
-                >
-                  {micMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-                  <span className="hidden sm:inline">{micMuted ? 'Muted' : 'Live'}</span>
-                </button>
-                <button
-                  onClick={leaveQuietVoice}
-                  title="Leave voice room"
-                  className="flex h-full items-center px-1.5 text-[#52525B] hover:bg-red-50 hover:text-red-600"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </div>
-            )}
-
-            <button
-              onClick={() => store.setBoardTheme(store.boardTheme === 'dark' ? 'paper' : 'dark')}
-              className={`inline-flex h-8 cursor-pointer items-center justify-center rounded-md border px-2 text-xs font-medium ${
-                store.boardTheme === 'dark'
-                  ? 'border-zinc-700 bg-[#18181B] text-amber-300'
-                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
-              }`}
-              title={
-                store.boardTheme === 'dark'
-                  ? 'Switch to Light Mode (personal view)'
-                  : 'Switch to Dark Mode (personal view)'
-              }
-            >
-              {store.boardTheme === 'dark' ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </button>
-
-            <button
-              onClick={() => setNotifMuted((m) => !m)}
-              className={`inline-flex h-8 items-center justify-center rounded-md border px-2 text-xs font-medium ${
-                notifMuted
-                  ? 'border-[#E2DFD7] bg-[#F8F7F4] text-[#71717A]'
-                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
-              }`}
-              title={notifMuted ? 'Notification sound muted (click to unmute)' : 'Notification sound ON (click to mute)'}
-            >
-              {notifMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
-            </button>
-
+            {/* Invite (Creator) */}
             {isCreator && (
               <div className="relative">
                 <button
@@ -1670,9 +1523,11 @@ export default function RoomPage() {
                     setShowAddMenu(false);
                   }}
                   title="Class join link & 6-character password"
-                  className={`inline-flex h-8 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-semibold transition ${
+                  className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition ${
                     showInviteMenu
                       ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                      : isDarkUi
+                      ? 'border-zinc-800 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
                       : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
                   }`}
                 >
@@ -1692,46 +1547,298 @@ export default function RoomPage() {
               </div>
             )}
 
+            {/* People */}
             <button
               onClick={() => setDrawerTab(drawerTab === 'participants' ? null : 'participants')}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] px-2 text-xs font-medium hover:bg-[#F1EFEA]"
-              title="Participants"
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+                drawerTab === 'participants'
+                  ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                  : isDarkUi
+                  ? 'border-zinc-800 bg-zinc-900 text-zinc-100 hover:bg-zinc-800'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+              }`}
+              title="Participants & permissions"
             >
               <Users className="h-3.5 w-3.5" />
               <span>{admittedParticipants.length}</span>
             </button>
 
+            {/* Personal Light / Dark Theme (Single clean toggle) */}
+            <button
+              onClick={() => store.setBoardTheme(isDarkUi ? 'paper' : 'dark')}
+              className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition ${
+                isDarkUi
+                  ? 'border-zinc-800 bg-zinc-900 text-amber-300 hover:bg-zinc-800'
+                  : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
+              }`}
+              title={isDarkUi ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              {isDarkUi ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+
+            {/* Session Studio Menu (Timer, Voice, Audio, Captions, Record, Share, End Class) */}
+            <div className="relative">
+              <button
+                onClick={() => {
+                  setShowHostMenu((v) => !v);
+                  setShowAddMenu(false);
+                  setShowInviteMenu(false);
+                  setShowTimerMenu(false);
+                }}
+                title="Session tools: Timer, Voice, Sound, Recording & Screen Share"
+                className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+                  showHostMenu || timerState.running || isRecording || isScreenShareActive || voiceJoined
+                    ? 'border-[#2563EB]/50 bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-950/40 dark:text-blue-300'
+                    : isDarkUi
+                    ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                    : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+                }`}
+              >
+                <MoreHorizontal className="h-4 w-4" />
+                {timerState.running ? (
+                  <span className="font-mono text-[11px] font-semibold">
+                    {formatTimerClock(displayRemainingSec)}
+                  </span>
+                ) : isRecording ? (
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-red-600" />
+                ) : (
+                  <span className="hidden sm:inline">Tools</span>
+                )}
+              </button>
+
+              {showHostMenu && (
+                <div
+                  className={`absolute right-0 top-10 z-40 w-60 space-y-1.5 rounded-xl border p-2 text-xs shadow-xl ${
+                    isDarkUi
+                      ? 'border-zinc-700 bg-[#1B1B20] text-zinc-100'
+                      : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                  }`}
+                >
+                  <p className="px-2 pt-0.5 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                    Focus &amp; Audio
+                  </p>
+                  <button
+                    onClick={() => {
+                      setShowHostMenu(false);
+                      setShowTimerMenu(true);
+                    }}
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                      isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Timer className="h-3.5 w-3.5 text-[#2563EB]" />
+                      Focus Timer
+                    </span>
+                    <span className="font-mono text-[11px] font-semibold opacity-80">
+                      {formatTimerClock(displayRemainingSec)}
+                    </span>
+                  </button>
+
+                  {!voiceJoined ? (
+                    <button
+                      onClick={() => {
+                        setShowHostMenu(false);
+                        void joinQuietVoice();
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                        isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Headphones className="h-3.5 w-3.5 text-[#2563EB]" />
+                        Join Quiet Voice
+                      </span>
+                      <span className="text-[10px] opacity-60">Off</span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center justify-between gap-1 rounded-lg bg-[#EFF6FF] px-2.5 py-1.5 text-[#18181B]">
+                      <button
+                        onClick={toggleVoiceMute}
+                        className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[#2563EB]"
+                      >
+                        {micMuted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
+                        {micMuted ? 'Mic Muted' : 'Mic Live'}
+                      </button>
+                      <button
+                        onClick={() => {
+                          leaveQuietVoice();
+                          setShowHostMenu(false);
+                        }}
+                        className="cursor-pointer rounded px-1.5 py-0.5 text-[11px] font-medium text-red-600 hover:bg-red-100"
+                      >
+                        Leave
+                      </button>
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => setNotifMuted((m) => !m)}
+                    className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                      isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      {notifMuted ? <BellOff className="h-3.5 w-3.5" /> : <Bell className="h-3.5 w-3.5" />}
+                      Notification Sound
+                    </span>
+                    <span className="text-[11px] font-semibold opacity-75">
+                      {notifMuted ? 'Muted' : 'On'}
+                    </span>
+                  </button>
+
+                  {!isCreator && (
+                    <button
+                      onClick={() => setLowDataMode((v) => !v)}
+                      className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                        isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                      }`}
+                    >
+                      <span>Low-Data Mode</span>
+                      <span className="text-[11px] font-semibold text-emerald-600">
+                        {lowDataMode ? 'ON' : 'OFF'}
+                      </span>
+                    </button>
+                  )}
+
+                  {isCreator && (
+                    <>
+                      <div className={`my-1 h-px ${isDarkUi ? 'bg-zinc-800' : 'bg-[#E2DFD7]'}`} />
+                      <p className="px-2 pt-0.5 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                        Host Studio
+                      </p>
+                      <div className="flex lg:hidden items-center justify-between px-2.5 py-1.5">
+                        <span className="opacity-80">Grid Panels</span>
+                        <div className="flex gap-1">
+                          {[1, 2, 3, 4].map((n) => (
+                            <button
+                              key={n}
+                              onClick={() => {
+                                handleSetPanelCount(n);
+                                setShowHostMenu(false);
+                              }}
+                              className={`h-6 w-6 cursor-pointer rounded font-semibold ${
+                                store.panelCount === n
+                                  ? 'bg-[#2563EB] text-white'
+                                  : isDarkUi
+                                  ? 'bg-zinc-800 text-zinc-200'
+                                  : 'bg-[#F1EFEA]'
+                              }`}
+                            >
+                              {n}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => {
+                          togglePresenterCaptions();
+                          setShowHostMenu(false);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                          isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                        }`}
+                      >
+                        <span>Live Captions (CC)</span>
+                        <span className="font-semibold text-[#2563EB]">{captionsEnabled ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          toggleRecording();
+                          setShowHostMenu(false);
+                        }}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                          isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                        }`}
+                      >
+                        <span>Record Session</span>
+                        <span className="font-semibold text-[#B91C1C]">{isRecording ? 'STOP' : 'START'}</span>
+                      </button>
+                      {supportsScreenShare && (
+                        <button
+                          onClick={() => {
+                            if (isScreenShareActive) stopScreenShare();
+                            else void startScreenShare();
+                            setShowHostMenu(false);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-2 ${
+                            isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-2">
+                            <Monitor className="h-3.5 w-3.5" />
+                            Share Screen
+                          </span>
+                          <span className="font-semibold">{isScreenShareActive ? 'Stop' : 'Start'}</span>
+                        </button>
+                      )}
+                      <button
+                        onClick={() => {
+                          setShowHostMenu(false);
+                          sendWs({ type: 'END_ROOM' });
+                        }}
+                        className="mt-1 w-full cursor-pointer rounded-lg bg-[#FEF2F2] px-2.5 py-2 text-left font-semibold text-[#B91C1C] hover:bg-red-100"
+                      >
+                        End Class for All
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {showTimerMenu && (
+                <FocusPomodoroBar
+                  roomId={roomId}
+                  canControl={isCreator || canEdit}
+                  timer={timerState}
+                  displayRemainingSec={displayRemainingSec}
+                  noise={focusNoise}
+                  onChangeNoise={setFocusNoise}
+                  onUpdateTimer={(next) => {
+                    timerDoneChimeRef.current = false;
+                    setTimerState({ ...next, updatedAt: Date.now() });
+                    sendWs({ type: 'TIMER_UPDATE', ...next });
+                  }}
+                  onClose={() => setShowTimerMenu(false)}
+                />
+              )}
+            </div>
+
+            {/* Leave */}
             <button
               onClick={() => sendWs({ type: 'LEAVE_EARLY' })}
-              className="inline-flex h-8 items-center gap-1 rounded-md border border-[#E2DFD7] px-2 sm:px-2.5 text-xs font-medium hover:bg-[#F1EFEA]"
-              title="Leave & Download"
+              className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition ${
+                isDarkUi
+                  ? 'border-zinc-800 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                  : 'border-[#E2DFD7] bg-white text-[#18181B] hover:bg-[#F1EFEA]'
+              }`}
+              title="Leave & Download Session Pack"
             >
               <LogOut className="h-3.5 w-3.5" />
               <span className="hidden md:inline">Leave</span>
             </button>
-
-            {isCreator && (
-              <button
-                onClick={() => sendWs({ type: 'END_ROOM' })}
-                className="hidden xl:inline-flex h-8 items-center rounded-md bg-[#B91C1C] px-2.5 text-xs font-medium text-white hover:bg-red-800"
-              >
-                End class
-              </button>
-            )}
           </div>
         </div>
 
-        {/* Row 2: Dedicated Full-Width Numbered Class Materials Strip + Private Files View Strip */}
-        <div className="flex items-center justify-between gap-2 border-t border-[#E2DFD7] bg-[#F8F7F4] px-2.5 py-1.5 sm:px-4 3xl:px-6">
+        {/* Row 2: Clean Class Materials & Private Files Strip */}
+        <div
+          className={`flex items-center justify-between gap-2 border-t px-3 py-1.5 sm:px-4 ${
+            isDarkUi ? 'border-zinc-800 bg-[#18181D]' : 'border-[#E2DFD7] bg-[#F8F7F4]'
+          }`}
+        >
           <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
             {store.documents.map((doc, idx) => {
               const isLive = !openPrivateFile && activeDoc.id === doc.id;
               return (
                 <div
                   key={doc.id}
-                  className={`inline-flex shrink-0 items-center rounded-md text-xs font-medium transition ${
+                  className={`inline-flex shrink-0 items-center rounded-lg text-xs font-medium transition ${
                     isLive
-                      ? 'bg-[#18181B] text-white'
+                      ? isDarkUi
+                        ? 'bg-zinc-100 text-[#18181B]'
+                        : 'bg-[#18181B] text-white'
+                      : isDarkUi
+                      ? 'border border-zinc-800 bg-zinc-900 text-zinc-300 hover:text-white'
                       : 'border border-[#E2DFD7] bg-white text-[#52525B] hover:text-[#18181B]'
                   }`}
                 >
@@ -1746,7 +1853,7 @@ export default function RoomPage() {
                     <span className="max-w-[120px] truncate sm:max-w-[180px]">
                       {idx + 1}. {doc.kind === 'whiteboard' ? 'Whiteboard' : doc.title}
                     </span>
-                    {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                    {isLive && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />}
                   </button>
                   {canEdit && doc.kind !== 'whiteboard' && (
                     <button
@@ -1759,7 +1866,9 @@ export default function RoomPage() {
                       title={`Delete ${doc.title}`}
                       className={`mr-1 cursor-pointer rounded p-0.5 transition ${
                         isLive
-                          ? 'text-zinc-300 hover:bg-white/15 hover:text-white'
+                          ? isDarkUi
+                            ? 'text-zinc-600 hover:bg-black/10 hover:text-black'
+                            : 'text-zinc-300 hover:bg-white/15 hover:text-white'
                           : 'text-[#71717A] hover:bg-red-50 hover:text-red-600'
                       }`}
                     >
@@ -1770,16 +1879,17 @@ export default function RoomPage() {
               );
             })}
 
-            {/* Divider + User's Own Private Files View Pills (100% local, invisible to everyone else) */}
-            <span className="mx-0.5 h-4 w-px shrink-0 bg-[#D4D0C5]" />
+            <span className={`mx-0.5 h-4 w-px shrink-0 ${isDarkUi ? 'bg-zinc-700' : 'bg-[#D4D0C5]'}`} />
             {privateFiles.map((pf) => {
               const isSelected = openPrivateFile?.file.id === pf.id;
               return (
                 <div
                   key={pf.id}
-                  className={`inline-flex shrink-0 items-center rounded-md text-xs font-medium transition ${
+                  className={`inline-flex shrink-0 items-center rounded-lg text-xs font-medium transition ${
                     isSelected
                       ? 'bg-emerald-700 text-white'
+                      : isDarkUi
+                      ? 'border border-emerald-800/60 bg-emerald-950/40 text-emerald-200 hover:bg-emerald-950/70'
                       : 'border border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100/80'
                   }`}
                 >
@@ -1789,7 +1899,7 @@ export default function RoomPage() {
                     className="inline-flex cursor-pointer items-center gap-1.5 px-2.5 py-1"
                   >
                     <Lock className="h-3 w-3 shrink-0" />
-                    <span className="max-w-[120px] truncate sm:max-w-[170px]">{pf.name}</span>
+                    <span className="max-w-[120px] truncate sm:max-w-[160px]">{pf.name}</span>
                   </button>
                   <button
                     onClick={(e) => {
@@ -1799,11 +1909,7 @@ export default function RoomPage() {
                       }
                     }}
                     title={`Delete private file ${pf.name}`}
-                    className={`mr-1 cursor-pointer rounded p-0.5 transition ${
-                      isSelected
-                        ? 'text-emerald-100 hover:bg-white/15 hover:text-white'
-                        : 'text-emerald-700 hover:bg-red-50 hover:text-red-600'
-                    }`}
+                    className="mr-1 cursor-pointer rounded p-0.5 opacity-75 hover:opacity-100"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -1811,8 +1917,12 @@ export default function RoomPage() {
               );
             })}
             <label
-              title="Add a private file stored only on your device (hidden from host, editors & peers)"
-              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border border-dashed border-emerald-300 bg-white px-2 py-1 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
+              title="Add a private file stored only on your device"
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-dashed px-2 py-1 text-xs font-medium transition ${
+                isDarkUi
+                  ? 'border-emerald-700 bg-transparent text-emerald-300 hover:bg-emerald-950/50'
+                  : 'border-emerald-300 bg-white text-emerald-800 hover:bg-emerald-50'
+              }`}
             >
               <Lock className="h-3 w-3" /> + Private
               <input type="file" className="hidden" onChange={handleAddPrivateFile} />
@@ -1821,79 +1931,58 @@ export default function RoomPage() {
 
           {canEdit && (
             <div className="relative shrink-0">
-              {/* Inline upload chips on >=1280px (Desktop / 4K), compact "+ Add" menu on <1280px */}
-              <div className="hidden 2xl:flex items-center gap-1.5">
-                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                  <Upload className="mr-1 inline h-3 w-3" /> PDF
-                  <input type="file" accept="application/pdf" className="hidden" onChange={(e) => handleUploadMaterial(e, 'pdf')} />
-                </label>
-                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                  <ImageIcon className="mr-1 inline h-3 w-3" /> Image
-                  <input type="file" accept="image/*" className="hidden" onChange={(e) => handleUploadMaterial(e, 'image')} />
-                </label>
-                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                  <VideoIcon className="mr-1 inline h-3 w-3" /> Video
-                  <input type="file" accept="video/*" className="hidden" onChange={(e) => handleUploadMaterial(e, 'video')} />
-                </label>
-                <label className="cursor-pointer rounded-md border border-[#E2DFD7] bg-white px-2.5 py-1 text-xs font-medium hover:bg-[#F1EFEA]">
-                  <Upload className="mr-1 inline h-3 w-3" /> Others
-                  <input type="file" className="hidden" onChange={(e) => handleUploadMaterial(e, 'other')} />
-                </label>
-              </div>
-
-              <div className="2xl:hidden">
-                <button
-                  onClick={() => {
-                    setShowAddMenu((v) => !v);
-                    setShowHostMenu(false);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md bg-[#2563EB] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+              <button
+                onClick={() => {
+                  setShowAddMenu((v) => !v);
+                  setShowHostMenu(false);
+                  setShowInviteMenu(false);
+                }}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#2563EB] px-2.5 py-1 text-xs font-semibold text-white hover:bg-[#1D4ED8]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add File
+              </button>
+              {showAddMenu && (
+                <div
+                  className={`absolute right-0 top-9 z-40 w-44 space-y-1 rounded-xl border p-1.5 text-xs shadow-xl ${
+                    isDarkUi
+                      ? 'border-zinc-700 bg-[#1B1B20] text-zinc-100'
+                      : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                  }`}
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add
-                </button>
-                {showAddMenu && (
-                  <div
-                    className={`absolute right-0 top-9 z-40 w-44 space-y-1 rounded-xl border p-1.5 text-xs shadow-lg ${
-                      store.boardTheme === 'dark'
-                        ? 'border-zinc-700 bg-zinc-900 text-zinc-100'
-                        : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
+                      isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
                     }`}
                   >
-                    <label
-                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
-                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Upload PDF
-                      <input type="file" accept="application/pdf" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'pdf'); }} />
-                    </label>
-                    <label
-                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
-                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <ImageIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Image
-                      <input type="file" accept="image/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'image'); }} />
-                    </label>
-                    <label
-                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
-                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <VideoIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Video
-                      <input type="file" accept="video/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'video'); }} />
-                    </label>
-                    <label
-                      className={`flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 ${
-                        store.boardTheme === 'dark' ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
-                      }`}
-                    >
-                      <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Any Other File
-                      <input type="file" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'other'); }} />
-                    </label>
-                  </div>
-                )}
-              </div>
+                    <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Upload PDF
+                    <input type="file" accept="application/pdf" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'pdf'); }} />
+                  </label>
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
+                      isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Image
+                    <input type="file" accept="image/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'image'); }} />
+                  </label>
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
+                      isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <VideoIcon className="h-3.5 w-3.5 text-[#2563EB]" /> Upload Video
+                    <input type="file" accept="video/*" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'video'); }} />
+                  </label>
+                  <label
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
+                      isDarkUi ? 'hover:bg-zinc-800' : 'hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <Upload className="h-3.5 w-3.5 text-[#2563EB]" /> Code / Any File
+                    <input type="file" className="hidden" onChange={(e) => { setShowAddMenu(false); void handleUploadMaterial(e, 'other'); }} />
+                  </label>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1975,329 +2064,394 @@ export default function RoomPage() {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <main
           ref={mainScrollRef}
-          className={`relative flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-3 transition-colors ${
-            store.boardTheme === 'dark' ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
+          className={`relative flex min-h-0 flex-1 flex-col overflow-hidden px-2 pt-2 pb-16 sm:px-3 sm:pt-2.5 sm:pb-16 transition-colors ${
+            isDarkUi ? 'bg-[#0F0F12]' : 'bg-[#F8F7F4]'
           }`}
         >
-          {/* Compact Editing Toolbar (available to Creator & Editors in both Follow Mode and Free View!) */}
-          {canEdit && (
-            <div
-              className={`no-scrollbar mb-2 flex shrink-0 max-w-full items-center gap-1 overflow-x-auto rounded-lg border p-1 shadow-xs sm:inline-flex ${
-                store.boardTheme === 'dark'
-                  ? 'border-zinc-800 bg-[#1B1B20] text-zinc-100'
-                  : 'border-[#E2DFD7] bg-white text-[#18181B]'
-              }`}
-            >
-              {[
-                { id: 'select', icon: MousePointer2, label: 'Select, Move & Edit Text' },
-                { id: 'pen', icon: PenTool, label: 'Pen' },
-                { id: 'highlighter', icon: Highlighter, label: 'Highlighter' },
-                { id: 'arrow', icon: ArrowUpRight, label: 'Arrow' },
-                { id: 'rect', icon: Square, label: 'Rectangle' },
-                { id: 'text', icon: Type, label: 'Text label (click existing label to edit)' },
-                { id: 'eraser', icon: Eraser, label: 'Eraser' },
-                { id: 'laser', icon: Sparkles, label: 'Laser' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => store.setTool(t.id as any)}
-                  title={t.label}
-                  className={`cursor-pointer rounded-md p-2 text-xs ${
-                    store.tool === t.id
-                      ? store.boardTheme === 'dark'
-                        ? 'bg-blue-500/20 text-blue-400'
-                        : 'bg-[#EFF6FF] text-[#2563EB]'
-                      : store.boardTheme === 'dark'
-                      ? 'text-zinc-300 hover:bg-zinc-800'
-                      : 'text-[#52525B] hover:bg-[#F1EFEA]'
-                  }`}
-                >
-                  <t.icon className="h-4 w-4" />
-                </button>
-              ))}
-              <div className={`mx-1 h-4 w-px ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
-              {['#18181B', '#2563EB', '#DC2626', '#16A34A'].map((c) => {
-                const displayColor =
-                  store.boardTheme === 'dark' && c === '#18181B' ? '#F4F4F5' : c;
-                return (
+          {/* Clean, Centered Floating Studio Toolbar (Zero Overflow, Progressive Disclosure) */}
+          {canEdit && !openPrivateFile && (
+            <div className="relative z-20 mx-auto mb-2 flex max-w-full shrink-0 items-center justify-center">
+              <div
+                className={`flex max-w-full flex-wrap items-center justify-center gap-0.5 rounded-xl border px-1.5 py-1 shadow-xs ${
+                  isDarkUi
+                    ? 'border-zinc-800 bg-[#1B1B20] text-zinc-100'
+                    : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                }`}
+              >
+                {[
+                  { id: 'select', icon: MousePointer2, label: 'Select, Move & Edit Text (V)' },
+                  { id: 'pen', icon: PenTool, label: 'Pen (P)' },
+                  { id: 'highlighter', icon: Highlighter, label: 'Highlighter (H)' },
+                  { id: 'arrow', icon: ArrowUpRight, label: 'Arrow (A)' },
+                  { id: 'rect', icon: Square, label: 'Rectangle (R)' },
+                  { id: 'text', icon: Type, label: 'Text Label (T)' },
+                  { id: 'eraser', icon: Eraser, label: 'Eraser (E)' },
+                  { id: 'laser', icon: Sparkles, label: 'Laser Pointer (L)' },
+                ].map((t) => (
                   <button
-                    key={c}
-                    onClick={() => store.setColor(c)}
-                    className={`h-5 w-5 shrink-0 cursor-pointer rounded-full border ${
-                      store.color === c
-                        ? 'ring-2 ring-[#2563EB] ring-offset-1'
-                        : store.boardTheme === 'dark'
-                        ? 'border-zinc-600'
-                        : 'border-[#E2DFD7]'
+                    key={t.id}
+                    onClick={() => store.setTool(t.id as any)}
+                    title={t.label}
+                    className={`cursor-pointer rounded-lg p-1.5 transition ${
+                      store.tool === t.id
+                        ? isDarkUi
+                          ? 'bg-blue-500/20 text-blue-400'
+                          : 'bg-[#EFF6FF] text-[#2563EB]'
+                        : isDarkUi
+                        ? 'text-zinc-300 hover:bg-zinc-800'
+                        : 'text-[#52525B] hover:bg-[#F1EFEA]'
                     }`}
-                    style={{ backgroundColor: displayColor }}
-                  />
-                );
-              })}
-              <div className={`mx-1 h-4 w-px shrink-0 ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
-              {store.tool === 'text' ? (
-                <div
-                  title="Text label font size"
-                  className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11px]"
-                >
-                  <span className="text-[10px] font-semibold opacity-75">Text</span>
-                  <input
-                    type="range"
-                    min={10}
-                    max={56}
-                    step={2}
-                    value={store.fontSize}
-                    onChange={(e) => store.setFontSize(Number(e.target.value))}
-                    className="h-1.5 w-20 cursor-pointer accent-[#2563EB]"
-                  />
-                  <span className="w-8 font-mono text-[10px] font-semibold">
-                    {store.fontSize}px
-                  </span>
-                </div>
-              ) : (
-                <div
-                  title="Pen, highlighter, arrow & rectangle thickness"
-                  className="inline-flex shrink-0 items-center gap-1.5 px-1 text-[11px]"
-                >
-                  <span className="text-[10px] font-semibold opacity-75">Size</span>
-                  {[2, 4, 8, 14].map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => store.setStrokeSize(sz)}
-                      title={`${sz}px thickness`}
-                      className={`flex h-6 w-6 cursor-pointer items-center justify-center rounded ${
-                        store.strokeSize === sz
-                          ? store.boardTheme === 'dark'
-                            ? 'bg-blue-500/25 text-blue-300'
-                            : 'bg-[#EFF6FF] text-[#2563EB]'
-                          : store.boardTheme === 'dark'
-                          ? 'hover:bg-zinc-800'
-                          : 'hover:bg-[#F1EFEA]'
+                  >
+                    <t.icon className="h-4 w-4" />
+                  </button>
+                ))}
+
+                <div className={`mx-1 h-4 w-px ${isDarkUi ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
+
+                {/* Compact Style Popover Trigger (Color + Size + Paper Template) */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowStyleMenu((v) => !v)}
+                    title="Color, stroke thickness, text size & paper template"
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                      showStyleMenu
+                        ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB] dark:bg-blue-950/40 dark:text-blue-300'
+                        : isDarkUi
+                        ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
+                        : 'border-[#E2DFD7] bg-[#F8F7F4] text-[#18181B] hover:bg-[#F1EFEA]'
+                    }`}
+                  >
+                    <span
+                      className="h-3 w-3 rounded-full border border-black/15"
+                      style={{
+                        backgroundColor:
+                          isDarkUi && store.color === '#18181B' ? '#F4F4F5' : store.color,
+                      }}
+                    />
+                    <span className="font-mono text-[10px]">
+                      {store.tool === 'text' ? `${store.fontSize}px` : `${store.strokeSize}px`}
+                    </span>
+                    <ChevronDown className="h-3 w-3 opacity-65" />
+                  </button>
+
+                  {showStyleMenu && (
+                    <div
+                      className={`absolute left-1/2 top-10 z-40 w-64 -translate-x-1/2 space-y-3 rounded-xl border p-3 text-xs shadow-xl ${
+                        isDarkUi
+                          ? 'border-zinc-700 bg-[#1B1B20] text-zinc-100'
+                          : 'border-[#E2DFD7] bg-white text-[#18181B]'
                       }`}
                     >
-                      <span
-                        className="rounded-full bg-current"
-                        style={{
-                          width: `${Math.min(14, Math.max(3, sz))}px`,
-                          height: `${Math.min(14, Math.max(3, sz))}px`,
-                        }}
-                      />
-                    </button>
-                  ))}
-                  <input
-                    type="range"
-                    min={1}
-                    max={28}
-                    step={1}
-                    value={store.strokeSize}
-                    onChange={(e) => store.setStrokeSize(Number(e.target.value))}
-                    className="h-1.5 w-16 cursor-pointer accent-[#2563EB]"
-                  />
-                  <span className="w-7 font-mono text-[10px] font-semibold">
-                    {store.strokeSize}px
-                  </span>
+                      <div>
+                        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                          Color
+                        </p>
+                        <div className="flex items-center gap-2">
+                          {['#18181B', '#2563EB', '#DC2626', '#16A34A'].map((c) => {
+                            const displayColor = isDarkUi && c === '#18181B' ? '#F4F4F5' : c;
+                            return (
+                              <button
+                                key={c}
+                                onClick={() => store.setColor(c)}
+                                className={`h-6 w-6 cursor-pointer rounded-full border ${
+                                  store.color === c
+                                    ? 'ring-2 ring-[#2563EB] ring-offset-2'
+                                    : isDarkUi
+                                    ? 'border-zinc-600'
+                                    : 'border-[#E2DFD7]'
+                                }`}
+                                style={{ backgroundColor: displayColor }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="mb-1.5 flex items-center justify-between">
+                          <span className="text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                            {store.tool === 'text' ? 'Text Size' : 'Thickness'}
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold">
+                            {store.tool === 'text' ? `${store.fontSize}px` : `${store.strokeSize}px`}
+                          </span>
+                        </div>
+                        {store.tool === 'text' ? (
+                          <input
+                            type="range"
+                            min={10}
+                            max={56}
+                            step={2}
+                            value={store.fontSize}
+                            onChange={(e) => store.setFontSize(Number(e.target.value))}
+                            className="h-1.5 w-full cursor-pointer accent-[#2563EB]"
+                          />
+                        ) : (
+                          <div className="space-y-2">
+                            <div className="flex items-center gap-1.5">
+                              {[2, 4, 8, 14].map((sz) => (
+                                <button
+                                  key={sz}
+                                  type="button"
+                                  onClick={() => store.setStrokeSize(sz)}
+                                  className={`flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md border text-[10px] font-semibold ${
+                                    store.strokeSize === sz
+                                      ? 'border-[#2563EB] bg-[#EFF6FF] text-[#2563EB]'
+                                      : isDarkUi
+                                      ? 'border-zinc-700 bg-zinc-900 hover:bg-zinc-800'
+                                      : 'border-[#E2DFD7] bg-[#F8F7F4] hover:bg-[#F1EFEA]'
+                                  }`}
+                                >
+                                  {sz}px
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={28}
+                              step={1}
+                              value={store.strokeSize}
+                              onChange={(e) => store.setStrokeSize(Number(e.target.value))}
+                              className="h-1.5 w-full cursor-pointer accent-[#2563EB]"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                          Board Paper
+                        </p>
+                        <select
+                          value={store.boardTemplate}
+                          onChange={(e) => {
+                            const nextTemplate = e.target.value as
+                              | 'blank'
+                              | 'dot'
+                              | 'grid'
+                              | 'ruled'
+                              | 'cornell';
+                            if (isCreator) {
+                              store.setBoardTemplate(nextTemplate);
+                            }
+                            sendWs({ type: 'BOARD_TEMPLATE_SET', template: nextTemplate });
+                          }}
+                          className={`w-full rounded-lg border px-2.5 py-1.5 text-xs font-medium ${
+                            isDarkUi
+                              ? 'border-zinc-700 bg-zinc-900 text-zinc-100 [color-scheme:dark]'
+                              : 'border-[#E2DFD7] bg-[#F8F7F4] text-[#18181B] [color-scheme:light]'
+                          }`}
+                        >
+                          <option value="blank">Blank</option>
+                          <option value="dot">Dot grid</option>
+                          <option value="grid">Square grid</option>
+                          <option value="ruled">Ruled</option>
+                          <option value="cornell">Cornell notes</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              )}
-              <button
-                onClick={() => {
-                  if (!useRoomStore.getState().undoStagedOperation()) {
-                    sendWs({ type: 'OP_UNDO' });
+
+                <div className={`mx-1 h-4 w-px ${isDarkUi ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
+
+                <button
+                  onClick={() => {
+                    if (!useRoomStore.getState().undoStagedOperation()) {
+                      sendWs({ type: 'OP_UNDO' });
+                    }
+                  }}
+                  title="Undo (Ctrl+Z)"
+                  className={`cursor-pointer rounded-lg p-1.5 ${
+                    isDarkUi ? 'text-zinc-300 hover:bg-zinc-800' : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                  }`}
+                >
+                  <Undo2 className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    if (!useRoomStore.getState().redoStagedOperation()) {
+                      sendWs({ type: 'OP_REDO' });
+                    }
+                  }}
+                  title="Redo (Ctrl+Y)"
+                  className={`cursor-pointer rounded-lg p-1.5 ${
+                    isDarkUi ? 'text-zinc-300 hover:bg-zinc-800' : 'text-[#52525B] hover:bg-[#F1EFEA]'
+                  }`}
+                >
+                  <Redo2 className="h-4 w-4" />
+                </button>
+
+                <div className={`mx-1 h-4 w-px ${isDarkUi ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
+
+                {/* Clean Private Draft / Live Direct Pill (Press Ctrl+S when done to Push Live) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (store.draftMode && stagedCount > 0) {
+                      setSwitchToLiveAfterModal(true);
+                      setShowDraftPushModal(true);
+                      return;
+                    }
+                    store.setDraftMode(!store.draftMode);
+                  }}
+                  title={
+                    store.draftMode
+                      ? 'Private Draft ON — Work silently without showing others. Press Ctrl+S when done to Push Live or Discard.'
+                      : 'Live Direct ON — Changes reflect live immediately. Click to work in Private Draft mode.'
                   }
-                }}
-                title="Undo my last action (Ctrl+Z)"
-                className={`ml-1 cursor-pointer rounded-md p-2 ${
-                  store.boardTheme === 'dark'
-                    ? 'text-zinc-300 hover:bg-zinc-800'
-                    : 'text-[#52525B] hover:bg-[#F1EFEA]'
-                }`}
-              >
-                <Undo2 className="h-4 w-4" />
-              </button>
-              <button
-                onClick={() => {
-                  if (!useRoomStore.getState().redoStagedOperation()) {
-                    sendWs({ type: 'OP_REDO' });
-                  }
-                }}
-                title="Redo my last undone action (Ctrl+Y / Ctrl+Shift+Z)"
-                className={`cursor-pointer rounded-md p-2 ${
-                  store.boardTheme === 'dark'
-                    ? 'text-zinc-300 hover:bg-zinc-800'
-                    : 'text-[#52525B] hover:bg-[#F1EFEA]'
-                }`}
-              >
-                <Redo2 className="h-4 w-4" />
-              </button>
-              <div className={`mx-1 h-4 w-px shrink-0 ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
-              <button
-                type="button"
-                onClick={() => store.setDraftMode(!store.draftMode)}
-                title={
-                  store.draftMode
-                    ? 'Private Draft Mode ON — Your edits stay hidden from Creator & Students while you see live collaborative updates. Click to switch to Live Direct.'
-                    : 'Live Direct Mode ON — Your edits reflect live to everyone immediately. Click to switch to Private Draft Mode.'
-                }
-                className={`inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-semibold transition ${
-                  store.draftMode
-                    ? store.boardTheme === 'dark'
-                      ? 'border-violet-500/50 bg-violet-950/50 text-violet-200 hover:bg-violet-900/60'
-                      : 'border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100'
-                    : store.boardTheme === 'dark'
-                    ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/60'
-                    : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                }`}
-              >
-                {store.draftMode ? (
-                  <>
-                    <EyeOff className="h-3.5 w-3.5" />
-                    Private Draft
-                  </>
-                ) : (
-                  <>
-                    <Radio className="h-3.5 w-3.5" />
-                    Live Direct
-                  </>
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    store.draftMode
+                      ? isDarkUi
+                        ? 'border-violet-500/50 bg-violet-950/50 text-violet-200 hover:bg-violet-900/60'
+                        : 'border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100'
+                      : isDarkUi
+                      ? 'border-emerald-500/50 bg-emerald-950/50 text-emerald-200 hover:bg-emerald-900/60'
+                      : 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  }`}
+                >
+                  {store.draftMode ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" />
+                      <span>Draft</span>
+                    </>
+                  ) : (
+                    <>
+                      <Radio className="h-3.5 w-3.5" />
+                      <span>Live</span>
+                    </>
+                  )}
+                </button>
+
+                {store.draftMode && stagedCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSwitchToLiveAfterModal(false);
+                      setShowDraftPushModal(true);
+                    }}
+                    title="Press Ctrl+S anytime to Push Live or Discard your private draft"
+                    className="ml-0.5 inline-flex cursor-pointer items-center gap-1 rounded-lg bg-violet-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-violet-700"
+                  >
+                    <span>{stagedCount}</span>
+                    <kbd className="hidden rounded bg-white/20 px-1 font-mono text-[9px] sm:inline">
+                      Ctrl+S
+                    </kbd>
+                  </button>
                 )}
-              </button>
-              <div className={`mx-1 h-4 w-px ${store.boardTheme === 'dark' ? 'bg-zinc-700' : 'bg-[#E2DFD7]'}`} />
-              <select
-                value={store.boardTemplate}
-                onChange={(e) => {
-                  const nextTemplate = e.target.value as 'blank' | 'dot' | 'grid' | 'ruled' | 'cornell';
-                  if (isCreator) {
-                    store.setBoardTemplate(nextTemplate);
-                  }
-                  sendWs({ type: 'BOARD_TEMPLATE_SET', template: nextTemplate });
-                }}
-                title={
-                  isCreator
-                    ? 'Shared whiteboard paper template'
-                    : 'Request shared whiteboard paper template (requires creator approval)'
-                }
-                className={`rounded border px-2 py-1 text-[11px] font-medium ${
-                  store.boardTheme === 'dark'
-                    ? 'border-zinc-700 bg-zinc-900 text-zinc-100 [color-scheme:dark]'
-                    : 'border-[#E2DFD7] bg-[#F8F7F4] text-[#18181B] [color-scheme:light]'
-                }`}
-              >
-                <option value="blank" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Blank</option>
-                <option value="dot" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Dot grid</option>
-                <option value="grid" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Square grid</option>
-                <option value="ruled" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Ruled</option>
-                <option value="cornell" className={store.boardTheme === 'dark' ? 'bg-zinc-900 text-zinc-100' : 'bg-white text-[#18181B]'}>Cornell notes</option>
-              </select>
-              <button
-                onClick={() => store.setBoardTheme(store.boardTheme === 'dark' ? 'paper' : 'dark')}
-                title={store.boardTheme === 'dark' ? 'Switch whiteboard to Day Paper' : 'Switch whiteboard to 2AM Dark Mode'}
-                className={`cursor-pointer rounded-md p-2 text-xs ${
-                  store.boardTheme === 'dark'
-                    ? 'bg-zinc-800 text-amber-300 hover:bg-zinc-700'
-                    : 'text-[#52525B] hover:bg-[#F1EFEA]'
-                }`}
-              >
-                {store.boardTheme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </button>
+              </div>
             </div>
           )}
 
-          {/* Private Draft Decision Bar: Show to Others vs Don't Show */}
-          {canEdit &&
-            !openPrivateFile &&
-            (store.stagedOps.length > 0 || Object.keys(store.stagedDocEdits).length > 0) &&
-            (() => {
-              const stagedCount =
-                store.stagedOps.length + Object.keys(store.stagedDocEdits).length;
-              const stagedDocIds = Array.from(
-                new Set([
-                  ...store.stagedOps.map((o) => o.docId),
-                  ...Object.keys(store.stagedDocEdits),
-                ])
-              );
-              const blockingCollab = stagedDocIds
-                .map((id) => store.docCollab[id])
-                .find(
-                  (c) =>
-                    c &&
-                    c.mode !== 'concurrent' &&
-                    c.holderId &&
-                    c.holderId !== store.me?.id
-                );
-
-              return (
-                <div
-                  className={`mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs shadow-xs ${
-                    store.boardTheme === 'dark'
-                      ? 'border-violet-500/40 bg-violet-950/40 text-violet-100'
-                      : 'border-violet-300 bg-violet-50 text-violet-950'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white">
-                      <EyeOff className="h-2.5 w-2.5" />
-                      Private Draft ({stagedCount})
+          {/* Ctrl+S Private Draft Modal: Push Live vs Don't Push (Zero auto-nagging!) */}
+          {showDraftPushModal && canEdit && stagedCount > 0 && (
+            <div
+              onClick={() => {
+                setShowDraftPushModal(false);
+                setSwitchToLiveAfterModal(false);
+              }}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={`w-full max-w-sm rounded-2xl border p-5 shadow-2xl ${
+                  isDarkUi
+                    ? 'border-zinc-700 bg-[#1B1B20] text-zinc-100'
+                    : 'border-[#E2DFD7] bg-white text-[#18181B]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-violet-600/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-600 dark:text-violet-300">
+                      <EyeOff className="h-3 w-3" />
+                      Private Draft · {stagedCount} {stagedCount === 1 ? 'change' : 'changes'}
                     </span>
-                    <span>
-                      Hidden from Creator &amp; Students while you still see live collaborative works.
-                      {blockingCollab
-                        ? ` (${blockingCollab.holderName || 'Member'} is currently holding the turn — wait for Stop Turn to show.)`
-                        : ' Ready to share your work?'}
-                    </span>
+                    <h3 className="mt-2 font-display text-base font-bold">
+                      Push your draft live?
+                    </h3>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowDraftPushModal(false);
+                      setSwitchToLiveAfterModal(false);
+                    }}
+                    className="cursor-pointer rounded-lg p-1 opacity-60 hover:opacity-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <p className={`mt-2 text-xs leading-relaxed ${isDarkUi ? 'text-zinc-400' : 'text-[#52525B]'}`}>
+                  Your work is still private and hidden from Creator &amp; Students. Nothing will
+                  reflect to others unless you click <strong>Push Live</strong>.
+                </p>
+
+                {blockingDraftCollab && (
+                  <p className="mt-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    <strong>{blockingDraftCollab.holderName || 'A member'}</strong> currently holds
+                    the turn on this file. Wait until they click <strong>Stop Turn</strong> before
+                    pushing live.
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    disabled={Boolean(blockingDraftCollab)}
+                    onClick={() => {
+                      publishStagedDrafts();
+                      if (switchToLiveAfterModal) {
+                        store.setDraftMode(false);
+                      }
+                      setShowDraftPushModal(false);
+                      setSwitchToLiveAfterModal(false);
+                    }}
+                    className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Push Live to Everyone
+                  </button>
+                  <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
-                      disabled={Boolean(blockingCollab)}
                       onClick={() => {
-                        const { ops, docEdits } = store.consumeStagedDraftsForPublish();
-                        for (const op of ops) {
-                          sendWs({
-                            type: 'OP_COMMIT',
-                            opId: op.opId,
-                            docId: op.docId,
-                            docVersion: op.docVersion,
-                            page: op.page,
-                            kind: op.kind,
-                            payload: op.payload,
-                          });
+                        store.discardStagedDrafts();
+                        if (switchToLiveAfterModal) {
+                          store.setDraftMode(false);
                         }
-                        for (const [docId, edit] of Object.entries(docEdits)) {
-                          const { updatedAt: _u, ...syncPayload } = edit;
-                          sendWs({
-                            type: 'DOC_CONTENT_SYNC',
-                            docId,
-                            ...syncPayload,
-                            isTable: Boolean(syncPayload.isTable),
-                          });
-                        }
+                        setShowDraftPushModal(false);
+                        setSwitchToLiveAfterModal(false);
                       }}
-                      title={
-                        blockingCollab
-                          ? `Wait for ${blockingCollab.holderName || 'active member'} to Stop Turn before publishing`
-                          : 'Publish your work so Creator, Editors, and Students see it live'
-                      }
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                      className={`inline-flex cursor-pointer items-center justify-center gap-1 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                        isDarkUi
+                          ? 'border-red-500/40 bg-red-950/30 text-red-300 hover:bg-red-950/60'
+                          : 'border-red-200 bg-red-50 text-red-700 hover:bg-red-100'
+                      }`}
                     >
-                      <Eye className="h-3 w-3" />
-                      Show to Others
+                      Don&apos;t Push
                     </button>
                     <button
                       type="button"
-                      onClick={() => store.discardStagedDrafts()}
-                      title="Discard your private draft and keep seeing collaborative works from others"
-                      className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold ${
-                        store.boardTheme === 'dark'
+                      onClick={() => {
+                        setShowDraftPushModal(false);
+                        setSwitchToLiveAfterModal(false);
+                      }}
+                      className={`inline-flex cursor-pointer items-center justify-center rounded-xl border px-3 py-2 text-xs font-medium ${
+                        isDarkUi
                           ? 'border-zinc-700 bg-zinc-900 text-zinc-200 hover:bg-zinc-800'
                           : 'border-[#E2DFD7] bg-white text-[#52525B] hover:bg-[#F1EFEA]'
                       }`}
                     >
-                      <X className="h-3 w-3" />
-                      Don&apos;t Show
+                      Keep Drafting
                     </button>
                   </div>
                 </div>
-              );
-            })()}
+              </div>
+            </div>
+          )}
 
           {/* 1-4 Panel Collaborative Grid (scales from 320px phone -> 4K/TV, independent scrollbars per panel) */}
           <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 3xl:max-w-[1520px] 4xl:max-w-[1840px] 5xl:max-w-[2300px]">
@@ -2475,8 +2629,14 @@ export default function RoomPage() {
             </div>
           )}
 
-          {/* Responsive Student Freedom Bar: Edge-to-edge Thumb Dock on Mobile, Floating Pill on Tablet/Desktop/4K */}
-          <div className="fixed inset-x-0 bottom-0 z-20 flex items-center justify-around gap-1 border-t border-[#E2DFD7] bg-white/95 px-2 py-2 backdrop-blur-sm lg:inset-x-auto lg:bottom-4 lg:left-1/2 lg:-translate-x-1/2 lg:justify-center lg:gap-1.5 lg:rounded-full lg:border lg:px-3 lg:py-1.5 lg:shadow-md">
+          {/* Responsive Student Freedom Bar: Edge-to-edge Thumb Dock on Mobile, Floating Pill on Desktop */}
+          <div
+            className={`fixed inset-x-0 bottom-0 z-20 flex items-center justify-around gap-1 border-t px-2 py-1.5 backdrop-blur-md lg:inset-x-auto lg:bottom-3 lg:left-1/2 lg:-translate-x-1/2 lg:justify-center lg:gap-1.5 lg:rounded-full lg:border lg:px-2.5 lg:py-1.5 lg:shadow-lg ${
+              isDarkUi
+                ? 'border-zinc-800 bg-[#1B1B20]/95 text-zinc-100'
+                : 'border-[#E2DFD7] bg-white/95 text-[#18181B]'
+            }`}
+          >
             <button
               onClick={() => {
                 store.setTool('ask_pin');
